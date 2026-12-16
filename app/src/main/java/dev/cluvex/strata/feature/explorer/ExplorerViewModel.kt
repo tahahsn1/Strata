@@ -23,9 +23,12 @@ import dev.cluvex.strata.core.apk.KeystoreFormat
 import dev.cluvex.strata.core.apk.SavedKeys
 import dev.cluvex.strata.core.apk.SigningKey
 import dev.cluvex.strata.core.apk.SigningKeys
+import dev.cluvex.strata.core.archive.ArchiveBackgroundManager
+import dev.cluvex.strata.core.archive.ArchiveBackgroundTask
 import dev.cluvex.strata.core.archive.ArchiveCreator
 import dev.cluvex.strata.core.archive.ArchiveManager
 import dev.cluvex.strata.core.archive.ArchiveOptions
+import dev.cluvex.strata.core.archive.ArchiveTaskStatus
 import dev.cluvex.strata.core.archive.PasswordRequiredException
 import dev.cluvex.strata.core.archive.WrongPasswordException
 import dev.cluvex.strata.core.bookmarks.Bookmark
@@ -133,6 +136,8 @@ class ExplorerViewModel(
         ExplorerUiState(left = PaneState(path = rootPath), right = PaneState(path = rootPath)),
     )
     val state: StateFlow<ExplorerUiState> = _state.asStateFlow()
+
+    val archiveBackgroundTasks: StateFlow<List<ArchiveBackgroundTask>> = ArchiveBackgroundManager.tasks
 
     private val navJobs = mutableMapOf<Pane, Job>()
 
@@ -691,29 +696,108 @@ class ExplorerViewModel(
         }, onFinally = { password?.fill('\u0000') }, sound = UiSound.LAND) { done -> refreshAllRevealing(destParent, done.created) }
     }
 
-    fun createArchive(pane: Pane, items: List<FileItem>, name: String, options: ArchiveOptions, independent: Boolean) {
+    fun createArchive(
+        pane: Pane,
+        items: List<FileItem>,
+        name: String,
+        options: ArchiveOptions,
+        independent: Boolean,
+        destDir: String = _state.value.pane(pane).path,
+        inBackground: Boolean = false,
+    ) {
         if (_state.value.isRemote(pane)) return notOnStorage()
         if (items.isEmpty()) return
         val ps = _state.value.pane(pane)
+        val targetDir = destDir.trim().ifBlank { ps.path }
+        if (RemoteUri.isRemote(targetDir)) return notOnStorage()
         val fileName = options.format.fileName(name)
         if (!independent) {
             FileOperations.validateName(fileName)?.let {
+                options.wipePassword()
                 postMessage(it)
                 return
             }
         }
+        if (inBackground) {
+            val bgOptions = options.copy(password = options.password?.copyOf())
+            options.wipePassword()
+            clearSelection(pane)
+            viewModelScope.launch {
+                try {
+                    val from = access(ps.path, write = false, viaRoot = ps.viaRoot)
+                    val to = access(targetDir, write = true, viaRoot = viaRootFor(targetDir) || ps.viaRoot)
+                    val dirFile = to.file(targetDir)
+                    withContext(Dispatchers.IO) {
+                        if (!dirFile.isDirectory) dirFile.mkdirs()
+                    }
+                    val onComplete: (ArchiveBackgroundTask) -> Unit = { finished ->
+                        viewModelScope.launch {
+                            when (finished.status) {
+                                ArchiveTaskStatus.COMPLETED -> {
+                                    UiSounds.play(UiSound.SUCCESS)
+                                    refreshAllRevealing(targetDir, finished.createdPaths)
+                                    postMessage(tr(R.string.explorer_wrote, finished.title))
+                                }
+                                ArchiveTaskStatus.FAILED -> {
+                                    UiSounds.play(UiSound.ERROR)
+                                    postMessage(
+                                        tr(
+                                            R.string.explorer_task_error,
+                                            tr(R.string.explorer_task_compressing),
+                                            finished.errorMessage ?: "Failed",
+                                        ),
+                                    )
+                                }
+                                else -> Unit
+                            }
+                        }
+                    }
+                    if (independent) {
+                        ArchiveBackgroundManager.enqueueCreateEach(
+                            items = items,
+                            destDir = targetDir,
+                            options = bgOptions,
+                            from = from,
+                            to = to,
+                            onComplete = onComplete,
+                        )
+                    } else {
+                        val dest = withContext(Dispatchers.IO) {
+                            FsUtil.uniqueSibling(to.child(dirFile, fileName), isDirectory = false, access = to)
+                        }
+                        ArchiveBackgroundManager.enqueueCreate(
+                            items = items,
+                            destPath = dest.absolutePath,
+                            options = bgOptions,
+                            from = from,
+                            to = to,
+                            onComplete = onComplete,
+                        )
+                    }
+                    postMessage(tr(R.string.explorer_task_compressing))
+                } catch (e: Exception) {
+                    UiSounds.play(UiSound.ERROR)
+                    postMessage(tr(R.string.explorer_task_error, tr(R.string.explorer_task_compressing), e.message ?: e.javaClass.simpleName))
+                } finally {
+                    bgOptions.wipePassword()
+                }
+            }
+            return
+        }
         runTask(tr(R.string.explorer_task_compressing), {
             val from = access(ps.path, write = false, viaRoot = ps.viaRoot)
-            val to = access(ps.path, write = true, viaRoot = ps.viaRoot)
+            val to = access(targetDir, write = true, viaRoot = viaRootFor(targetDir) || ps.viaRoot)
+            val dirFile = to.file(targetDir)
+            if (!dirFile.isDirectory) dirFile.mkdirs()
             if (independent) {
-                ArchiveCreator.createEach(items, ps.path, options, from, to)
+                ArchiveCreator.createEach(items, targetDir, options, from, to)
             } else {
-                val dest = FsUtil.uniqueSibling(to.child(to.file(ps.path), fileName), isDirectory = false, access = to)
+                val dest = FsUtil.uniqueSibling(to.child(dirFile, fileName), isDirectory = false, access = to)
                 ArchiveCreator.create(items, dest.absolutePath, options, from, to)
             }
-        }, onFinally = { options.password?.fill('\u0000') }, sound = UiSound.SUCCESS) { done ->
+        }, onFinally = { options.wipePassword() }, sound = UiSound.SUCCESS) { done ->
             clearSelection(pane)
-            refreshAllRevealing(ps.path, done.created)
+            refreshAllRevealing(targetDir, done.created)
         }
     }
 
@@ -1352,7 +1436,6 @@ class ExplorerViewModel(
     private fun transferTemp(): File = File(getApplication<Application>().cacheDir, "transfers").apply { mkdirs() }
 
     private fun notOnStorage() = postMessage(tr(R.string.explorer_not_on_storage))
-
 
     override fun onCleared() {
         sessions.closeAll()
