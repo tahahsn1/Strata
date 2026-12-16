@@ -1,6 +1,7 @@
 package dev.cluvex.strata.feature.pdf
 
 import android.app.Activity
+import android.content.Context
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.fadeIn
@@ -209,9 +210,11 @@ private fun ReaderContent(
     val settings = LocalSettings.current
     val prefs = settings.reader
     val repo = remember { SettingsRepository(context.applicationContext) }
+    val imgPrefs = remember(context) { context.getSharedPreferences("pdf_image_format", Context.MODE_PRIVATE) }
+    var saveAsJpg by remember { mutableStateOf(imgPrefs.getBoolean("jpg", false)) }
     val state = remember(doc) { ReaderViewportState(doc.sizes) }
     val decay = remember(density) { splineBasedDecay<Offset>(density) }
-    val version by images.version.collectAsState()
+    val versionState = images.version.collectAsState()
     val search by vm.search.collectAsStateWithLifecycle()
     val marks by vm.marks.collectAsStateWithLifecycle()
     val snackbar = remember { SnackbarHostState() }
@@ -447,7 +450,7 @@ private fun ReaderContent(
                 }
                 .testTag("pdf_pages_view")
                 .drawBehind {
-                    if (version < 0) return@drawBehind
+                    if (versionState.value < 0) return@drawBehind
                     drawPages(
                         state, images, prefs.theme, shadow,
                         ReaderHighlights(hitBoxes, currentBoxes, selectionBoxes, flash),
@@ -549,10 +552,15 @@ private fun ReaderContent(
                                     expanded = menu,
                                     theme = prefs.theme,
                                     keepScreenOn = prefs.keepScreenOn,
+                                    saveAsJpg = saveAsJpg,
                                     onDismiss = { menu = false },
                                     onGoTo = { dialog = "goto" },
                                     onTheme = { t -> scope.launch { repo.editReader { it.copy(theme = t) } } },
                                     onKeepScreen = { v -> scope.launch { repo.editReader { it.copy(keepScreenOn = v) } } },
+                                    onImageFormat = { jpg ->
+                                        saveAsJpg = jpg
+                                        imgPrefs.edit().putBoolean("jpg", jpg).apply()
+                                    },
                                     onInfo = { dialog = "info" },
                                     onShare = { ReaderActions.share(context, source) },
                                     onPrint = { ReaderActions.print(context, source, title) },
@@ -569,7 +577,9 @@ private fun ReaderContent(
                                         scope.launch {
                                             val bitmap = vm.pageBitmap(current, 1800)
                                             val out = runCatching {
-                                                kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) { ReaderActions.savePng(source, title, current, bitmap ?: error("render failed")) }
+                                                kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+                                                    ReaderActions.saveImage(source, title, current, bitmap ?: error("render failed"), saveAsJpg)
+                                                }
                                             }
                                             snackbar.showSnackbar(out.fold({ tr(R.string.pdf_saved, it.name) }, { tr(R.string.pdf_save_page_failed) }))
                                         }
@@ -632,7 +642,7 @@ private fun ReaderContent(
         if (doc.pageCount > 3) {
             FastScroller(
                 visible = chrome || state.moving,
-                fraction = run {
+                fraction = {
                     val l = state.layout
                     val total = (l?.contentHeight ?: 1f) * state.viewport.zoom - state.size.height
                     if (total > 0) (state.viewport.y / total).coerceIn(0f, 1f) else 0f
@@ -778,10 +788,12 @@ private fun ReaderMenu(
     expanded: Boolean,
     theme: ReaderTheme,
     keepScreenOn: Boolean,
+    saveAsJpg: Boolean,
     onDismiss: () -> Unit,
     onGoTo: () -> Unit,
     onTheme: (ReaderTheme) -> Unit,
     onKeepScreen: (Boolean) -> Unit,
+    onImageFormat: (Boolean) -> Unit,
     onInfo: () -> Unit,
     onShare: () -> Unit,
     onPrint: () -> Unit,
@@ -818,6 +830,17 @@ private fun ReaderMenu(
         HorizontalDivider()
         DropdownMenuItem(text = { Text(stringResource(R.string.pdf_save_text)) }, leadingIcon = { Icon(Icons.Rounded.Description, contentDescription = null) }, onClick = { onDismiss(); onSaveText() })
         DropdownMenuItem(text = { Text(stringResource(R.string.pdf_save_page_image)) }, leadingIcon = { Icon(Icons.Rounded.Image, contentDescription = null) }, onClick = { onDismiss(); onSavePage() })
+        DropdownMenuItem(
+            text = { Text("PNG") },
+            trailingIcon = { if (!saveAsJpg) Icon(Icons.Rounded.Check, contentDescription = null) },
+            onClick = { onImageFormat(false) },
+        )
+        DropdownMenuItem(
+            text = { Text("JPG") },
+            trailingIcon = { if (saveAsJpg) Icon(Icons.Rounded.Check, contentDescription = null) },
+            onClick = { onImageFormat(true) },
+        )
+        HorizontalDivider()
         DropdownMenuItem(text = { Text(stringResource(R.string.common_share)) }, leadingIcon = { Icon(Icons.Rounded.Share, contentDescription = null) }, onClick = { onDismiss(); onShare() })
         DropdownMenuItem(text = { Text(stringResource(R.string.pdf_print)) }, leadingIcon = { Icon(Icons.Rounded.Print, contentDescription = null) }, onClick = { onDismiss(); onPrint() })
         if (onOpenWith != null) {
@@ -828,14 +851,13 @@ private fun ReaderMenu(
 }
 
 @Composable
-private fun FastScroller(visible: Boolean, fraction: Float, label: String, onDrag: (Float) -> Unit, modifier: Modifier = Modifier) {
+private fun FastScroller(visible: Boolean, fraction: () -> Float, label: String, onDrag: (Float) -> Unit, modifier: Modifier = Modifier) {
     var dragging by remember { mutableStateOf(false) }
     AnimatedVisibility(visible = visible || dragging, enter = fadeIn(), exit = fadeOut(), modifier = modifier.fillMaxHeight()) {
         BoxWithConstraints(Modifier.fillMaxHeight().width(48.dp).padding(vertical = 96.dp)) {
             val track = constraints.maxHeight.toFloat()
             val density = LocalDensity.current
             val thumb = with(density) { 44.dp.toPx() }
-            val y = (track - thumb) * fraction
             Box(
                 Modifier
                     .fillMaxHeight()
@@ -856,13 +878,13 @@ private fun FastScroller(visible: Boolean, fraction: Float, label: String, onDra
                     shape = RoundedCornerShape(topStart = 22.dp, bottomStart = 22.dp, topEnd = 6.dp, bottomEnd = 6.dp),
                     color = MaterialTheme.colorScheme.primaryContainer,
                     shadowElevation = 3.dp,
-                    modifier = Modifier.align(Alignment.TopEnd).offset { IntOffset(0, y.roundToInt()) }.size(width = 28.dp, height = 44.dp),
+                    modifier = Modifier.align(Alignment.TopEnd).offset { IntOffset(0, ((track - thumb) * fraction()).roundToInt()) }.size(width = 28.dp, height = 44.dp),
                 ) {}
                 if (dragging) {
                     Surface(
                         shape = RoundedCornerShape(16.dp),
                         color = MaterialTheme.colorScheme.primary,
-                        modifier = Modifier.align(Alignment.TopEnd).offset { IntOffset(-with(density) { 44.dp.roundToPx() }, y.roundToInt()) },
+                        modifier = Modifier.align(Alignment.TopEnd).offset { IntOffset(-with(density) { 44.dp.roundToPx() }, ((track - thumb) * fraction()).roundToInt()) },
                     ) {
                         Text(label, color = MaterialTheme.colorScheme.onPrimary, style = MaterialTheme.typography.titleMedium, modifier = Modifier.padding(horizontal = 14.dp, vertical = 8.dp))
                     }
