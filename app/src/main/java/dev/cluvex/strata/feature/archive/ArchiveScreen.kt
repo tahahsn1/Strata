@@ -1,7 +1,7 @@
 package dev.cluvex.strata.feature.archive
 
-import dev.cluvex.strata.ui.isolated
 import android.net.Uri
+import android.os.Environment
 import android.provider.OpenableColumns
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
@@ -15,6 +15,7 @@ import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
@@ -28,6 +29,8 @@ import androidx.compose.material.icons.rounded.ArrowUpward
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.Delete
 import androidx.compose.material.icons.rounded.DriveFileRenameOutline
+import androidx.compose.material.icons.rounded.Folder
+import androidx.compose.material.icons.rounded.FolderOpen
 import androidx.compose.material.icons.rounded.MoreVert
 import androidx.compose.material.icons.rounded.SelectAll
 import androidx.compose.material.icons.rounded.Unarchive
@@ -53,6 +56,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
@@ -84,10 +88,13 @@ import dev.cluvex.strata.feature.explorer.components.InputDialog
 import dev.cluvex.strata.feature.explorer.components.InputSelection
 import dev.cluvex.strata.feature.explorer.components.PasswordDialog
 import dev.cluvex.strata.feature.explorer.components.TaskOverlay
-import java.io.File
 import dev.cluvex.strata.ui.expressive.Art
 import dev.cluvex.strata.ui.expressive.ExpressiveEmptyState
+import dev.cluvex.strata.ui.isolated
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import java.io.File
 
 data class ArchiveActions(
     val onBack: () -> Unit,
@@ -135,7 +142,7 @@ fun ArchiveScreen(
     val pick = rememberLauncherForActivityResult(ActivityResultContracts.OpenMultipleDocuments()) { uris ->
         if (uris.isEmpty()) return@rememberLauncherForActivityResult
         scope.launch {
-            val staged = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+            val staged = withContext(Dispatchers.IO) {
                 val dir = File(context.cacheDir, "archive-add/${System.nanoTime()}").apply { mkdirs() }
                 uris.mapNotNull { uri -> copyToDir(context, uri, dir) }
             }
@@ -398,11 +405,12 @@ private fun EntryList(
             }
         }
         items(s.entries, key = { it.path }) { entry ->
+            val thumbPath = s.thumbnails[entry.path]
             FileRow(
-                item = entry.toFileItem(),
+                item = entry.toFileItem(thumbPath),
                 selected = entry.path in s.selected,
                 flashKey = 0,
-                showThumbnail = false,
+                showThumbnail = thumbPath != null,
                 onClick = { if (selecting) onToggle(entry) else onOpen(entry) },
                 onLongClick = { onToggle(entry) },
                 onIconClick = { onToggle(entry) },
@@ -432,9 +440,9 @@ private fun UpRow(onClick: () -> Unit) {
 
 private const val FIRST_REAL_TIME = 378_691_200_000L
 
-private fun ArchiveEntry.toFileItem() = FileItem(
+private fun ArchiveEntry.toFileItem(localPath: String? = null) = FileItem(
     name = name,
-    path = path,
+    path = localPath ?: path,
     isDirectory = isDirectory,
     size = size.coerceAtLeast(0),
     lastModified = if (time < FIRST_REAL_TIME) 0 else time,
@@ -502,6 +510,28 @@ private fun ExtractDialog(
     }
     var choice by remember { mutableStateOf(0) }
     var dest by remember { mutableStateOf(options[0].second) }
+    var showPicker by remember { mutableStateOf(false) }
+
+    if (showPicker) {
+        val initialDir = remember(dest) {
+            val f = File(dest.trim())
+            when {
+                f.isDirectory -> f
+                f.parentFile?.isDirectory == true -> f.parentFile!!
+                else -> Environment.getExternalStorageDirectory() ?: File("/")
+            }
+        }
+        FolderPickerDialog(
+            initialDir = initialDir,
+            onSelect = { selectedPath ->
+                dest = selectedPath
+                choice = options.indexOfFirst { it.second == selectedPath }
+                showPicker = false
+            },
+            onDismiss = { showPicker = false },
+        )
+    }
+
     AlertDialog(
         onDismissRequest = onDismiss,
         title = { Text(if (count == 0) stringResource(R.string.archive_extract_all) else pluralStringResource(R.plurals.archive_extract_items, count, count)) },
@@ -522,8 +552,16 @@ private fun ExtractDialog(
                 }
                 OutlinedTextField(
                     value = dest,
-                    onValueChange = { dest = it },
+                    onValueChange = {
+                        dest = it
+                        choice = options.indexOfFirst { opt -> opt.second == it }
+                    },
                     label = { Text(stringResource(R.string.archive_extract_to)) },
+                    trailingIcon = {
+                        IconButton(onClick = { showPicker = true }) {
+                            Icon(Icons.Rounded.FolderOpen, contentDescription = stringResource(R.string.archive_extract_to))
+                        }
+                    },
                     textStyle = MaterialTheme.typography.bodySmall.copy(fontFamily = FontFamily.Monospace, textDirection = TextDirection.Ltr),
                     modifier = Modifier.fillMaxWidth().padding(top = 8.dp),
                 )
@@ -531,6 +569,126 @@ private fun ExtractDialog(
         },
         confirmButton = { TextButton(onClick = { onConfirm(dest.trim()) }, enabled = dest.isNotBlank()) { Text(stringResource(R.string.archive_extract)) } },
         dismissButton = { TextButton(onClick = onDismiss) { Text(stringResource(R.string.common_cancel)) } },
+    )
+}
+
+@OptIn(ExperimentalMaterial3ExpressiveApi::class)
+@Composable
+private fun FolderPickerDialog(
+    initialDir: File,
+    onSelect: (String) -> Unit,
+    onDismiss: () -> Unit,
+) {
+    val storageRoot = remember { Environment.getExternalStorageDirectory()?.absolutePath ?: "/storage/emulated/0" }
+    var currentDir by remember(initialDir) { mutableStateOf(initialDir) }
+    val folders by produceState<List<File>?>(null, currentDir) {
+        value = withContext(Dispatchers.IO) {
+            currentDir.listFiles()
+                ?.filter { it.isDirectory && !it.isHidden }
+                ?.sortedBy { it.name.lowercase() }
+                ?: emptyList()
+        }
+    }
+    val parent = currentDir.parentFile
+    val canGoUp = remember(currentDir, storageRoot) {
+        parent != null && (currentDir.absolutePath != storageRoot || parent.listFiles() != null) && parent.canRead()
+    }
+    val colors = MaterialTheme.colorScheme
+    val listState = rememberLazyListState()
+    LaunchedEffect(currentDir) { listState.scrollToItem(0) }
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text(stringResource(R.string.archive_extract_to)) },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Surface(
+                    color = colors.surfaceContainerHigh,
+                    shape = RoundedCornerShape(16.dp),
+                    modifier = Modifier.fillMaxWidth(),
+                ) {
+                    Column(Modifier.padding(horizontal = 12.dp, vertical = 8.dp)) {
+                        Text(
+                            currentDir.name.ifBlank { "/" },
+                            style = MaterialTheme.typography.titleSmall,
+                            fontWeight = FontWeight.SemiBold,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                        Text(
+                            currentDir.absolutePath,
+                            style = MaterialTheme.typography.labelSmall.copy(fontFamily = FontFamily.Monospace, textDirection = TextDirection.Ltr),
+                            color = colors.onSurfaceVariant,
+                            maxLines = 1,
+                            overflow = TextOverflow.StartEllipsis,
+                        )
+                    }
+                }
+                Box(Modifier.fillMaxWidth().heightIn(min = 180.dp, max = 320.dp)) {
+                    val items = folders
+                    if (items == null) {
+                        LoadingIndicator(Modifier.align(Alignment.Center))
+                    } else {
+                        LazyColumn(
+                            state = listState,
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalArrangement = Arrangement.spacedBy(2.dp),
+                        ) {
+                            if (canGoUp && parent != null) {
+                                item(key = "..") { UpRow { currentDir = parent } }
+                            }
+                            if (items.isEmpty()) {
+                                item(key = "empty") {
+                                    Text(
+                                        stringResource(R.string.archive_empty_folder),
+                                        style = MaterialTheme.typography.bodyMedium,
+                                        color = colors.onSurfaceVariant,
+                                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 24.dp),
+                                    )
+                                }
+                            }
+                            items(items, key = { it.absolutePath }) { dir ->
+                                Row(
+                                    Modifier
+                                        .fillMaxWidth()
+                                        .clip(RoundedCornerShape(14.dp))
+                                        .clickable { currentDir = dir }
+                                        .padding(horizontal = 6.dp, vertical = 6.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                ) {
+                                    Box(
+                                        Modifier
+                                            .size(40.dp)
+                                            .clip(RoundedCornerShape(12.dp))
+                                            .background(colors.secondaryContainer),
+                                        contentAlignment = Alignment.Center,
+                                    ) {
+                                        Icon(Icons.Rounded.Folder, contentDescription = null, tint = colors.onSecondaryContainer)
+                                    }
+                                    Text(
+                                        dir.name,
+                                        style = MaterialTheme.typography.titleMedium,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                        modifier = Modifier.padding(start = 12.dp),
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        },
+        confirmButton = {
+            TextButton(onClick = { onSelect(currentDir.absolutePath) }) {
+                Text(stringResource(R.string.common_ok))
+            }
+        },
+        dismissButton = {
+            TextButton(onClick = onDismiss) {
+                Text(stringResource(R.string.common_cancel))
+            }
+        },
     )
 }
 
