@@ -38,9 +38,15 @@ object ReaderActions {
         return out
     }
 
-    fun savePng(source: ReaderSource, title: String, page: Int, bitmap: Bitmap): File {
-        val out = freeFile(outputDir(source), "${baseName(title)}-p${page + 1}.png")
-        FileOutputStream(out).use { bitmap.compress(Bitmap.CompressFormat.PNG, 100, it) }
+    fun savePng(source: ReaderSource, title: String, page: Int, bitmap: Bitmap): File =
+        saveImage(source, title, page, bitmap, asJpg = false)
+
+    fun saveImage(source: ReaderSource, title: String, page: Int, bitmap: Bitmap, asJpg: Boolean): File {
+        val ext = if (asJpg) "jpg" else "png"
+        val format = if (asJpg) Bitmap.CompressFormat.JPEG else Bitmap.CompressFormat.PNG
+        val quality = if (asJpg) 92 else 100
+        val out = freeFile(outputDir(source), "${baseName(title)}-p${page + 1}.$ext")
+        FileOutputStream(out).use { bitmap.compress(format, quality, it) }
         return out
     }
 
