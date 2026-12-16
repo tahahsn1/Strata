@@ -578,7 +578,7 @@ private fun ReaderContent(
                                             val bitmap = vm.pageBitmap(current, 1800)
                                             val out = runCatching {
                                                 kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
-                                                    ReaderActions.saveImage(source, title, current, bitmap ?: error("render failed"), saveAsJpg)
+                                                    ReaderActions.saveImage(context, source, title, current, bitmap ?: error("render failed"), saveAsJpg)
                                                 }
                                             }
                                             snackbar.showSnackbar(out.fold({ tr(R.string.pdf_saved, it.name) }, { tr(R.string.pdf_save_page_failed) }))
