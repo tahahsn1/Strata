@@ -110,6 +110,7 @@ data class ArchiveUiState(
     val viewMode: ArchiveViewMode = ArchiveViewMode.LIST,
     val sort: ArchiveSort = ArchiveSort(),
     val searchQuery: String = "",
+    val searchRecursive: Boolean = false,
     val thumbnails: Map<String, File> = emptyMap(),
     val properties: ArchiveProperties? = null,
     val modified: List<OpenedEntry> = emptyList(),
@@ -190,7 +191,7 @@ class ArchiveViewModel(app: Application) : AndroidViewModel(app) {
                 stamp = file.lastModified()
                 val dir = _state.value.dir.takeIf { keepDir && tree.isDirectory(it) } ?: ""
                 _state.update { s ->
-                    val visible = buildVisibleEntries(dir, s.sort, s.searchQuery)
+                    val visible = buildVisibleEntries(dir, s.sort, s.searchQuery, s.searchRecursive)
                     s.copy(
                         loading = false,
                         dir = dir,
@@ -227,9 +228,27 @@ class ArchiveViewModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
+    fun onLockIconClick() {
+        val s = _state.value
+        if (!s.isArchiveEncrypted) return
+        val currentSession = requireSession()
+        if (s.hasSessionPassword) {
+            currentSession.clearPassword()
+            _state.update {
+                it.copy(
+                    hasSessionPassword = false,
+                    wrongPassword = false,
+                    passwordNeeded = false,
+                )
+            }
+            scheduleThumbnails()
+        } else {
+            _state.update { it.copy(passwordNeeded = true, wrongPassword = false) }
+        }
+    }
+
     fun submitPassword(value: CharArray) {
         val currentSession = requireSession()
-        val path = _state.value.path
         if (value.isEmpty()) {
             _state.update { it.copy(passwordNeeded = true, wrongPassword = true) }
             return
@@ -237,7 +256,7 @@ class ArchiveViewModel(app: Application) : AndroidViewModel(app) {
         viewModelScope.launch {
             val verified = runCatching {
                 withContext(Dispatchers.IO) {
-                    ArchiveManager.verifyPassword(path, value)
+                    ArchiveManager.verifyPassword(_state.value.path, value)
                 }
             }
             verified.onSuccess {
@@ -295,7 +314,7 @@ class ArchiveViewModel(app: Application) : AndroidViewModel(app) {
             s.copy(
                 dir = clean,
                 searchQuery = "",
-                entries = buildVisibleEntries(clean, s.sort, ""),
+                entries = buildVisibleEntries(clean, s.sort, "", s.searchRecursive),
                 selected = emptySet(),
             )
         }
@@ -323,7 +342,7 @@ class ArchiveViewModel(app: Application) : AndroidViewModel(app) {
 
     fun setSort(sort: ArchiveSort) {
         _state.update { s ->
-            s.copy(sort = sort, entries = buildVisibleEntries(s.dir, sort, s.searchQuery))
+            s.copy(sort = sort, entries = buildVisibleEntries(s.dir, sort, s.searchQuery, s.searchRecursive))
         }
     }
 
@@ -350,7 +369,16 @@ class ArchiveViewModel(app: Application) : AndroidViewModel(app) {
         _state.update { s ->
             s.copy(
                 searchQuery = query,
-                entries = buildVisibleEntries(s.dir, s.sort, query),
+                entries = buildVisibleEntries(s.dir, s.sort, query, s.searchRecursive),
+            )
+        }
+    }
+
+    fun setSearchRecursive(recursive: Boolean) {
+        _state.update { s ->
+            s.copy(
+                searchRecursive = recursive,
+                entries = buildVisibleEntries(s.dir, s.sort, s.searchQuery, recursive),
             )
         }
     }
@@ -1012,15 +1040,21 @@ class ArchiveViewModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
-    private fun buildVisibleEntries(dir: String, sort: ArchiveSort, query: String): List<ArchiveEntry> {
-        val raw = tree.list(dir)
-        val filtered = if (query.isBlank()) {
-            raw
+    private fun buildVisibleEntries(
+        dir: String,
+        sort: ArchiveSort,
+        query: String,
+        recursive: Boolean,
+    ): List<ArchiveEntry> {
+        val q = query.trim()
+        val raw = if (q.isNotEmpty() && recursive) {
+            val prefix = if (dir.isEmpty()) "" else "$dir/"
+            tree.files("").filter { it.path.startsWith(prefix) && it.name.contains(q, ignoreCase = true) }
         } else {
-            val q = query.trim()
-            raw.filter { it.name.contains(q, ignoreCase = true) }
+            val base = tree.list(dir)
+            if (q.isEmpty()) base else base.filter { it.name.contains(q, ignoreCase = true) }
         }
-        return sortEntries(filtered, sort)
+        return sortEntries(raw, sort)
     }
 
     private fun cancelBackgroundJobs() {
