@@ -39,9 +39,11 @@ class PageImages(private val doc: PdfDocument, scope: CoroutineScope, budget: Lo
     }
 
     private val best = ConcurrentHashMap<Int, ImageKey>()
-    private val wholes = Cache(budget / 2)
-    private val tiles = Cache(budget * 7 / 20)
-    private val thumbs = Cache(budget * 3 / 20)
+    private val safeFloor = (Runtime.getRuntime().maxMemory() / 4L).coerceIn(24L shl 20, 64L shl 20)
+    private val effectiveBudget = max(budget, safeFloor)
+    private val wholes = Cache(effectiveBudget / 2)
+    private val tiles = Cache(effectiveBudget * 7 / 20)
+    private val thumbs = Cache(effectiveBudget * 3 / 20)
     private val failed = HashSet<ImageKey>()
     private val signal = Channel<Unit>(Channel.CONFLATED)
     private val _version = MutableStateFlow(0)
@@ -64,7 +66,7 @@ class PageImages(private val doc: PdfDocument, scope: CoroutineScope, budget: Lo
     init {
         scope.launch(Pdfium.dispatcher) {
             while (isActive) {
-                val next = wanted.firstOrNull { get(it) == null && synchronized(failed) { it !in failed } }
+                val next = nextWanted()
                 if (next == null) {
                     signal.receive()
                     continue
@@ -86,6 +88,43 @@ class PageImages(private val doc: PdfDocument, scope: CoroutineScope, budget: Lo
                 }
             }
         }
+    }
+
+    private fun nextWanted(): ImageKey? {
+        val keys = wanted
+        var wholeBytes = 0L
+        var tileBytes = 0L
+        var thumbBytes = 0L
+        val wholeLimit = (wholes.maxSize().toLong() * 85L) / 100L
+        val tileLimit = (tiles.maxSize().toLong() * 85L) / 100L
+        val thumbLimit = (thumbs.maxSize().toLong() * 85L) / 100L
+
+        for (key in keys) {
+            if (key.page !in 0 until doc.pageCount) continue
+            if (synchronized(failed) { key in failed }) continue
+            val (w, h, _) = size(key)
+            val bytes = w.toLong() * h.toLong() * 4L
+            val fits = when (key) {
+                is WholeKey -> {
+                    val ok = wholeBytes == 0L || wholeBytes + bytes <= wholeLimit
+                    wholeBytes += bytes
+                    ok
+                }
+                is TileKey -> {
+                    val ok = tileBytes == 0L || tileBytes + bytes <= tileLimit
+                    tileBytes += bytes
+                    ok
+                }
+                is ThumbKey -> {
+                    val ok = thumbBytes == 0L || thumbBytes + bytes <= thumbLimit
+                    thumbBytes += bytes
+                    ok
+                }
+            }
+            if (!fits) continue
+            if (get(key) == null) return key
+        }
+        return null
     }
 
     private fun cache(key: ImageKey): Cache = when (key) {
