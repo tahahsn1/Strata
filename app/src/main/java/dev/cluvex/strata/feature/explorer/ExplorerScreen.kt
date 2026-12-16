@@ -16,8 +16,9 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.automirrored.rounded.ManageSearch
+import androidx.compose.material.icons.rounded.Close
+import androidx.compose.material.icons.rounded.DataUsage
 import androidx.compose.material.icons.rounded.Menu
 import androidx.compose.material.icons.rounded.MoreVert
 import androidx.compose.material.icons.rounded.Search
@@ -75,12 +76,11 @@ import dev.cluvex.strata.core.archive.ArchiveBackgroundManager
 import dev.cluvex.strata.core.archive.ArchiveBackgroundTask
 import dev.cluvex.strata.core.archive.ArchiveFormat
 import dev.cluvex.strata.core.archive.ArchiveTaskStatus
-import dev.cluvex.strata.core.i18n.tr
-import dev.cluvex.strata.core.fs.Mounts
 import dev.cluvex.strata.core.data.sortFor
-import dev.cluvex.strata.core.model.FolderSorts
-import dev.cluvex.strata.core.fs.Conflict
+import dev.cluvex.strata.core.fs.Mounts
+import dev.cluvex.strata.core.i18n.tr
 import dev.cluvex.strata.core.model.FileItem
+import dev.cluvex.strata.core.model.FolderSorts
 import dev.cluvex.strata.core.open.Opener
 import dev.cluvex.strata.core.remote.RemoteProtocol
 import dev.cluvex.strata.core.remote.RemoteUri
@@ -89,10 +89,6 @@ import dev.cluvex.strata.core.termux.TermuxProjects
 import dev.cluvex.strata.core.util.FileKind
 import dev.cluvex.strata.core.util.FileKinds
 import dev.cluvex.strata.core.util.IntentUtils
-import dev.cluvex.strata.feature.explorer.dnd.DragLayer
-import dev.cluvex.strata.feature.explorer.dnd.FileDragState
-import dev.cluvex.strata.feature.explorer.dnd.LocalFileDrag
-import dev.cluvex.strata.feature.explorer.dnd.dragHost
 import dev.cluvex.strata.feature.apk.SignApkDialog
 import dev.cluvex.strata.feature.explorer.components.BatchRenameDialog
 import dev.cluvex.strata.feature.explorer.components.BookmarkActions
@@ -115,6 +111,10 @@ import dev.cluvex.strata.feature.explorer.components.SortSheet
 import dev.cluvex.strata.feature.explorer.components.SplitDialog
 import dev.cluvex.strata.feature.explorer.components.TaskOverlay
 import dev.cluvex.strata.feature.explorer.components.TransferDialog
+import dev.cluvex.strata.feature.explorer.dnd.DragLayer
+import dev.cluvex.strata.feature.explorer.dnd.FileDragState
+import dev.cluvex.strata.feature.explorer.dnd.LocalFileDrag
+import dev.cluvex.strata.feature.explorer.dnd.dragHost
 import dev.cluvex.strata.feature.props.PropertiesSheet
 import dev.cluvex.strata.feature.remote.HostKeyChangedDialog
 import dev.cluvex.strata.feature.remote.StoragePasswordDialog
@@ -173,6 +173,7 @@ fun ExplorerScreen(
     val scope = rememberCoroutineScope()
     var dialog by remember { mutableStateOf<Dialog>(Dialog.None) }
     var overflow by remember { mutableStateOf(false) }
+    var showFolderSize by remember { mutableStateOf(false) }
     var lastBackPress by remember { mutableLongStateOf(0L) }
     val rootPath = vm.rootPath
     val dual = ui.settings.dualPanePreferred
@@ -301,6 +302,13 @@ fun ExplorerScreen(
                                     }
                                 }) {
                                     Icon(Icons.AutoMirrored.Rounded.ManageSearch, contentDescription = stringResource(R.string.explorer_advanced_search))
+                                }
+                                IconButton(onClick = { showFolderSize = !showFolderSize }) {
+                                    Icon(
+                                        Icons.Rounded.DataUsage,
+                                        contentDescription = "Folder sizes",
+                                        tint = if (showFolderSize) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
+                                    )
                                 }
                                 IconButton(onClick = { dialog = Dialog.Sort }) { Icon(Icons.Rounded.SortByAlpha, contentDescription = stringResource(R.string.common_sort)) }
                                 Box {
@@ -446,6 +454,7 @@ fun ExplorerScreen(
                                 modifier = Modifier.weight(1f).fillMaxSize(),
                                 displayPath = if (RemoteUri.isRemote(state.path)) ui.displayPath(state.path) else null,
                                 pane = pane,
+                                showFolderSize = showFolderSize,
                             )
                         }
                     }
