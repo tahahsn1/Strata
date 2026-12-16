@@ -1,26 +1,10 @@
 package dev.cluvex.strata.ui.drawer
 
-import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowRight
-import androidx.compose.material.icons.rounded.EnhancedEncryption
-import androidx.compose.material.icons.rounded.LockOpen
-import androidx.compose.runtime.collectAsState
-import androidx.compose.ui.res.stringResource
-import dev.cluvex.strata.R
-import dev.cluvex.strata.core.vault.Vault
-import dev.cluvex.strata.core.vault.VaultStore
 import android.os.StatFs
 import androidx.annotation.StringRes
-import androidx.compose.ui.graphics.drawscope.DrawScope
-import androidx.compose.ui.graphics.drawscope.scale
-import androidx.compose.ui.unit.LayoutDirection
-import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.FastOutSlowInEasing
-import androidx.compose.animation.core.LinearEasing
-import androidx.compose.animation.core.RepeatMode
 import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.animateFloatAsState
-import androidx.compose.animation.core.infiniteRepeatable
-import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.snap
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
@@ -48,6 +32,7 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowRight
 import androidx.compose.material.icons.rounded.Apps
 import androidx.compose.material.icons.rounded.Audiotrack
 import androidx.compose.material.icons.rounded.CameraAlt
@@ -56,10 +41,12 @@ import androidx.compose.material.icons.rounded.CloudQueue
 import androidx.compose.material.icons.rounded.DeleteSweep
 import androidx.compose.material.icons.rounded.Description
 import androidx.compose.material.icons.rounded.Download
+import androidx.compose.material.icons.rounded.EnhancedEncryption
 import androidx.compose.material.icons.rounded.Extension
 import androidx.compose.material.icons.rounded.Folder
 import androidx.compose.material.icons.rounded.Image
 import androidx.compose.material.icons.rounded.Key
+import androidx.compose.material.icons.rounded.LockOpen
 import androidx.compose.material.icons.rounded.Memory
 import androidx.compose.material.icons.rounded.Movie
 import androidx.compose.material.icons.rounded.Palette
@@ -67,8 +54,8 @@ import androidx.compose.material.icons.rounded.Settings
 import androidx.compose.material.icons.rounded.Storage
 import androidx.compose.material.icons.rounded.Terminal
 import androidx.compose.material.icons.rounded.Wifi
-import androidx.compose.material3.ButtonShapes
 import androidx.compose.material3.ButtonGroupDefaults
+import androidx.compose.material3.ButtonShapes
 import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
 import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.Icon
@@ -80,7 +67,7 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.toShape
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
@@ -91,14 +78,18 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.clipPath
+import androidx.compose.ui.graphics.drawscope.scale
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import androidx.graphics.shapes.RoundedPolygon
 import com.materialkolor.hct.Hct
@@ -109,6 +100,8 @@ import dev.cluvex.strata.core.bookmarks.Bookmark
 import dev.cluvex.strata.core.model.MotionStyle
 import dev.cluvex.strata.core.remote.RemoteConnection
 import dev.cluvex.strata.core.util.Formatters
+import dev.cluvex.strata.core.vault.Vault
+import dev.cluvex.strata.core.vault.VaultStore
 import dev.cluvex.strata.ui.expressive.MorphShape
 import dev.cluvex.strata.ui.expressive.rememberPolygonMorph
 import dev.cluvex.strata.ui.theme.LocalAppearance
@@ -149,39 +142,28 @@ fun StrataDrawerContent(
 ) {
     val reduced = LocalAppearance.current.motion == MotionStyle.REDUCED
     val active = !closed
-    val entrance = remember { Animatable(if (reduced) 1f else 0f) }
-    LaunchedEffect(open, closed, reduced) {
-        when {
-            reduced -> entrance.snapTo(1f)
-            open -> entrance.animateTo(1f, tween(380, easing = FastOutSlowInEasing))
-            closed -> entrance.snapTo(0f)
-        }
-    }
-    var section = 0
-    fun Modifier.stagger(): Modifier {
-        val index = section++
-        return graphicsLayer {
-            val local = ((entrance.value - index * 0.025f) / 0.6f).coerceIn(0f, 1f)
-            val eased = FastOutSlowInEasing.transform(local)
-            alpha = eased
-            translationY = (1f - eased) * 14.dp.toPx()
-            val s = 0.97f + 0.03f * eased
-            scaleX = s
-            scaleY = s
-        }
-    }
+    val reveal by animateFloatAsState(
+        targetValue = if (active) 1f else 0f,
+        animationSpec = if (reduced || !active) snap() else tween(180, easing = FastOutSlowInEasing),
+        label = "drawer_reveal",
+    )
 
     Column(
         Modifier
             .verticalScroll(rememberScrollState())
+            .graphicsLayer {
+                alpha = reveal
+                val shift = (1f - reveal) * 8.dp.toPx()
+                translationX = if (layoutDirection == LayoutDirection.Rtl) shift else -shift
+            }
             .padding(horizontal = 16.dp)
             .padding(top = 18.dp, bottom = 20.dp)
             .testTag("strata-drawer"),
     ) {
-        Brand(active, reduced, Modifier.stagger())
-        StorageStrata(root, active, reduced, Modifier.stagger().padding(top = 16.dp)) { actions.onShortcut(root) }
+        Brand(Modifier.padding(bottom = 16.dp))
+        StorageStrata(root, open, reduced, Modifier.fillMaxWidth()) { actions.onShortcut(root) }
 
-        SectionTitle(stringResource(R.string.drawer_places), Modifier.stagger())
+        SectionTitle(stringResource(R.string.drawer_places))
         val places = remember(root) {
             listOf(
                 Place(R.string.drawer_downloads, Icons.Rounded.Download, "$root/Download", MaterialShapes.Arrow),
@@ -194,7 +176,10 @@ fun StrataDrawerContent(
         }
         val palette = rememberPlacePalette(places.size)
         places.chunked(3).forEachIndexed { row, three ->
-            Row(Modifier.fillMaxWidth().stagger().padding(top = if (row == 0) 0.dp else 8.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            Row(
+                Modifier.fillMaxWidth().padding(top = if (row == 0) 0.dp else 8.dp),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
                 three.forEachIndexed { i, place ->
                     val colors = palette[row * 3 + i]
                     PlaceTile(place, colors.first, colors.second, reduced, Modifier.weight(1f)) { actions.onShortcut(place.folder) }
@@ -203,9 +188,9 @@ fun StrataDrawerContent(
         }
 
         if (bookmarks.isNotEmpty()) {
-            SectionTitle(stringResource(R.string.common_bookmarks), Modifier.stagger())
+            SectionTitle(stringResource(R.string.common_bookmarks))
             LazyRow(
-                modifier = Modifier.fillMaxWidth().stagger(),
+                modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
                 contentPadding = PaddingValues(end = 8.dp),
             ) {
@@ -213,7 +198,7 @@ fun StrataDrawerContent(
             }
         }
 
-        SectionTitle(stringResource(R.string.drawer_system), Modifier.stagger())
+        SectionTitle(stringResource(R.string.drawer_system))
         val rootLabel = stringResource(R.string.drawer_root)
         val dataLabel = stringResource(R.string.drawer_data)
         val systemLabel = stringResource(R.string.drawer_system_folder)
@@ -226,10 +211,10 @@ fun StrataDrawerContent(
                 }
             },
             MaterialShapes.Cookie6Sided,
-            Modifier.stagger(),
+            Modifier.fillMaxWidth(),
         )
 
-        SectionTitle(stringResource(R.string.remote_title), Modifier.stagger())
+        SectionTitle(stringResource(R.string.remote_title))
         val manageLabel = stringResource(R.string.drawer_manage_storages)
         val sharingLabel = stringResource(R.string.drawer_wifi_sharing)
         DrawerGroup(
@@ -239,10 +224,10 @@ fun StrataDrawerContent(
                 add(DrawerLink(sharingLabel, Icons.Rounded.Wifi, actions.onShare))
             },
             MaterialShapes.Clover4Leaf,
-            Modifier.stagger(),
+            Modifier.fillMaxWidth(),
         )
 
-        SectionTitle(stringResource(R.string.common_tools), Modifier.stagger())
+        SectionTitle(stringResource(R.string.common_tools))
         DrawerGroup(
             listOf(
                 DrawerLink(stringResource(R.string.drawer_languages), Icons.Rounded.Terminal, actions.onLanguages),
@@ -252,13 +237,13 @@ fun StrataDrawerContent(
                 DrawerLink(stringResource(R.string.plugin_title), Icons.Rounded.Extension, actions.onPlugins),
             ),
             MaterialShapes.Cookie9Sided,
-            Modifier.stagger(),
+            Modifier.fillMaxWidth(),
         )
 
-        VaultCard(actions.onVault, Modifier.stagger().padding(top = 22.dp))
+        VaultCard(actions.onVault, Modifier.fillMaxWidth().padding(top = 22.dp))
 
         Row(
-            Modifier.fillMaxWidth().stagger().padding(top = 10.dp),
+            Modifier.fillMaxWidth().padding(top = 10.dp),
             horizontalArrangement = Arrangement.spacedBy(ButtonGroupDefaults.ConnectedSpaceBetween),
         ) {
             FooterButton(stringResource(R.string.common_recycle_bin), Icons.Rounded.DeleteSweep, leading = true, modifier = Modifier.weight(1f), onClick = actions.onRecycleBin)
@@ -269,10 +254,10 @@ fun StrataDrawerContent(
 
 @OptIn(ExperimentalMaterial3ExpressiveApi::class)
 @Composable
-private fun Brand(active: Boolean, reduced: Boolean, modifier: Modifier) {
+private fun Brand(modifier: Modifier) {
     val colors = MaterialTheme.colorScheme
     Row(modifier.fillMaxWidth().padding(start = 4.dp), verticalAlignment = Alignment.CenterVertically) {
-        StrataMark(active, reduced, Modifier.size(40.dp))
+        StrataMark(Modifier.size(40.dp))
         Column(Modifier.padding(start = 12.dp)) {
             Text("Strata", style = MaterialTheme.typography.headlineSmallEmphasized, color = colors.onSurface)
             Text(stringResource(R.string.drawer_tagline), style = MaterialTheme.typography.labelMedium, color = colors.onSurfaceVariant)
@@ -281,24 +266,17 @@ private fun Brand(active: Boolean, reduced: Boolean, modifier: Modifier) {
 }
 
 @Composable
-private fun StrataMark(active: Boolean, reduced: Boolean, modifier: Modifier) {
+private fun StrataMark(modifier: Modifier) {
     val colors = MaterialTheme.colorScheme
     val layers = listOf(colors.secondary, colors.tertiary, colors.primary)
-    val drift = if (reduced || !active) {
-        0f
-    } else {
-        val t = rememberInfiniteTransition()
-        t.animateFloat(0f, 1f, infiniteRepeatable(tween(3200, easing = LinearEasing), RepeatMode.Reverse)).value
-    }
     Canvas(modifier) {
         val h = size.height / 4.2f
         val gap = (size.height - 3 * h) / 2f
         layers.forEachIndexed { i, c ->
-            val shift = sin((drift + i * 0.33f) * 2f * PI.toFloat()) * size.width * 0.07f
             val inset = size.width * (0.16f - i * 0.05f)
             drawRoundRect(
                 color = c,
-                topLeft = Offset(inset + shift, i * (h + gap)),
+                topLeft = Offset(inset, i * (h + gap)),
                 size = Size(size.width - inset * 2f, h),
                 cornerRadius = CornerRadius(h / 2f),
             )
@@ -312,12 +290,16 @@ private fun StorageStrata(path: String, open: Boolean, reduced: Boolean, modifie
     val colors = MaterialTheme.colorScheme
     val usage = remember(path) { runCatching { StatFs(path).let { it.availableBytes to it.totalBytes } }.getOrNull() }
     val used = usage?.let { (free, total) -> if (total > 0) (1f - free.toFloat() / total).coerceIn(0f, 1f) else 0f } ?: 0f
-    val fill by animateFloatAsState(if (open || reduced) used else 0f, if (reduced) snap() else spring(dampingRatio = 0.62f, stiffness = 90f))
+    val fill by animateFloatAsState(
+        if (open || reduced) used else 0f,
+        if (reduced) snap() else tween(240, easing = FastOutSlowInEasing),
+        label = "storage_fill",
+    )
     Surface(
         onClick = onClick,
         shape = RoundedCornerShape(30.dp),
         color = colors.surfaceContainerHigh,
-        modifier = modifier.fillMaxWidth().testTag("drawer-storage"),
+        modifier = modifier.testTag("drawer-storage"),
     ) {
         Column(Modifier.padding(start = 18.dp, end = 14.dp, top = 16.dp, bottom = 16.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
@@ -338,32 +320,26 @@ private fun StorageStrata(path: String, open: Boolean, reduced: Boolean, modifie
                     Text(stringResource(R.string.ui_percent, (used * 100).roundToInt()), style = MaterialTheme.typography.labelLarge, color = colors.onPrimaryContainer)
                 }
             }
-            StrataGauge(fill, open, reduced, Modifier.fillMaxWidth().padding(top = 14.dp).height(30.dp))
+            StrataGauge(fill, Modifier.fillMaxWidth().padding(top = 14.dp).height(30.dp))
         }
     }
 }
 
 @Composable
-private fun StrataGauge(fill: Float, active: Boolean, reduced: Boolean, modifier: Modifier) {
+private fun StrataGauge(fill: Float, modifier: Modifier) {
     val colors = MaterialTheme.colorScheme
-    val phase = if (reduced || !active) {
-        0f
-    } else {
-        val t = rememberInfiniteTransition()
-        t.animateFloat(0f, (2 * PI).toFloat(), infiniteRepeatable(tween(5200, easing = LinearEasing))).value
-    }
     val track = colors.surfaceContainerHighest
     val bands = listOf(colors.secondaryContainer, colors.tertiary, colors.primary)
     Canvas(modifier.clip(CircleShape)) {
         drawRect(track)
         if (fill <= 0.001f) return@Canvas
         scale(if (layoutDirection == LayoutDirection.Rtl) -1f else 1f, 1f) {
-            drawStrata(fill, phase, bands)
+            drawStrata(fill, bands)
         }
     }
 }
 
-private fun DrawScope.drawStrata(fill: Float, phase: Float, bands: List<Color>) {
+private fun DrawScope.drawStrata(fill: Float, bands: List<Color>) {
     val w = size.width
     val h = size.height
     val front = Path().apply {
@@ -372,7 +348,7 @@ private fun DrawScope.drawStrata(fill: Float, phase: Float, bands: List<Color>) 
         var y = 0f
         val amp = h * 0.16f
         while (y <= h) {
-            lineTo(w * fill + amp * sin(y / h * 2f * PI.toFloat() * 1.3f + phase * 1.6f), y)
+            lineTo(w * fill + amp * sin(y / h * 2f * PI.toFloat() * 1.3f), y)
             y += step
         }
         lineTo(w * fill, h)
@@ -386,7 +362,7 @@ private fun DrawScope.drawStrata(fill: Float, phase: Float, bands: List<Color>) 
                 moveTo(0f, h)
                 var x = 0f
                 while (x <= w) {
-                    lineTo(x, h * level + h * 0.1f * sin(x / w * 2f * PI.toFloat() * (2f + i) + phase * (1f + i * 0.5f)))
+                    lineTo(x, h * level + h * 0.1f * sin(x / w * 2f * PI.toFloat() * (2f + i)))
                     x += 4f
                 }
                 lineTo(w, h)
@@ -423,6 +399,7 @@ private fun PlaceTile(place: Place, container: Color, content: Color, reduced: B
     val press by animateFloatAsState(
         if (pressed) 1f else 0f,
         if (reduced) snap() else spring(dampingRatio = 0.45f, stiffness = 520f),
+        label = "place_press",
     )
     val morph = rememberPolygonMorph(place.shape, MaterialShapes.Circle)
     Column(
@@ -481,12 +458,12 @@ private fun BookmarkChip(bookmark: Bookmark, onClick: () -> Unit) {
 
 @OptIn(ExperimentalMaterial3ExpressiveApi::class)
 @Composable
-private fun SectionTitle(text: String, modifier: Modifier) {
+private fun SectionTitle(text: String) {
     Text(
         text,
         style = MaterialTheme.typography.titleSmallEmphasized,
         color = MaterialTheme.colorScheme.primary,
-        modifier = modifier.padding(start = 8.dp, top = 22.dp, bottom = 10.dp).semantics { heading() },
+        modifier = Modifier.padding(start = 8.dp, top = 22.dp, bottom = 10.dp).semantics { heading() },
     )
 }
 
@@ -520,14 +497,14 @@ private fun DrawerGroup(links: List<DrawerLink>, shape: RoundedPolygon, modifier
 private fun VaultCard(onClick: () -> Unit, modifier: Modifier) {
     val state by remember { if (Vault.ready) Vault.store.state else kotlinx.coroutines.flow.MutableStateFlow(VaultStore.State.NONE) }.collectAsState()
     val open = state == VaultStore.State.UNLOCKED
-    val turn by animateFloatAsState(if (open) 1f else 0f, MaterialTheme.motionScheme.defaultSpatialSpec())
+    val turn by animateFloatAsState(if (open) 1f else 0f, MaterialTheme.motionScheme.defaultSpatialSpec(), label = "vault_turn")
     val shape = remember { RoundedCornerShape(28.dp) }
     Surface(
         onClick = onClick,
         shape = shape,
         color = MaterialTheme.colorScheme.tertiaryContainer,
         contentColor = MaterialTheme.colorScheme.onTertiaryContainer,
-        modifier = modifier.fillMaxWidth().testTag("drawer-vault"),
+        modifier = modifier.testTag("drawer-vault"),
     ) {
         Row(Modifier.padding(horizontal = 14.dp, vertical = 12.dp), verticalAlignment = Alignment.CenterVertically) {
             Box(
