@@ -13,6 +13,8 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.automirrored.rounded.ManageSearch
@@ -26,6 +28,7 @@ import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.LocalTextStyle
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
@@ -34,6 +37,7 @@ import androidx.compose.material3.SnackbarDuration
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.SnackbarResult
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
@@ -48,7 +52,9 @@ import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.layout.LayoutCoordinates
 import androidx.compose.ui.layout.onGloballyPositioned
@@ -58,17 +64,21 @@ import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextDirection
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import dev.cluvex.strata.R
+import dev.cluvex.strata.core.archive.ArchiveBackgroundManager
+import dev.cluvex.strata.core.archive.ArchiveBackgroundTask
+import dev.cluvex.strata.core.archive.ArchiveFormat
+import dev.cluvex.strata.core.archive.ArchiveTaskStatus
 import dev.cluvex.strata.core.i18n.tr
 import dev.cluvex.strata.core.fs.Mounts
 import dev.cluvex.strata.core.data.sortFor
 import dev.cluvex.strata.core.model.FolderSorts
-import dev.cluvex.strata.core.archive.ArchiveFormat
 import dev.cluvex.strata.core.fs.Conflict
 import dev.cluvex.strata.core.model.FileItem
 import dev.cluvex.strata.core.open.Opener
@@ -157,6 +167,7 @@ fun ExplorerScreen(
     appSnackbar: SnackbarHostState? = null,
 ) {
     val ui by vm.state.collectAsStateWithLifecycle()
+    val bgArchiveTasks by vm.archiveBackgroundTasks.collectAsStateWithLifecycle()
     val context = LocalContext.current
     val snackbar = remember { SnackbarHostState() }
     val scope = rememberCoroutineScope()
@@ -268,165 +279,180 @@ fun ExplorerScreen(
             .onGloballyPositioned { host[0] = it }
             .dragHost(drag) { host[0] },
     ) {
-    CompositionLocalProvider(LocalFileDrag provides drag) {
-    Scaffold(
-        snackbarHost = { SnackbarHost(snackbar) },
-        topBar = {
-            if (ui.searchActive) {
-                FilterBar(query = ui.query, onQuery = vm::setQuery, onClose = { vm.setSearchActive(false) })
-            } else {
-                TopAppBar(
-                    navigationIcon = {
-                        IconButton(onClick = onOpenDrawer) { Icon(Icons.Rounded.Menu, contentDescription = stringResource(R.string.explorer_menu)) }
-                    },
-                    title = { ExplorerTitle(ui.activePane, visibleItems(ui.activePane, ui.settings, ui.query)) },
-                    actions = {
-                        IconButton(onClick = { vm.setSearchActive(true) }) { Icon(Icons.Rounded.Search, contentDescription = stringResource(R.string.explorer_filter)) }
-                        IconButton(onClick = {
-                            if (RemoteUri.isRemote(ui.activePane.path)) {
-                                scope.launch { snackbar.showSnackbar(tr(R.string.explorer_search_local_only)) }
-                            } else {
-                                onOpenSearch(ui.activePane.path)
-                            }
-                        }) {
-                            Icon(Icons.AutoMirrored.Rounded.ManageSearch, contentDescription = stringResource(R.string.explorer_advanced_search))
-                        }
-                        IconButton(onClick = { dialog = Dialog.Sort }) { Icon(Icons.Rounded.SortByAlpha, contentDescription = stringResource(R.string.common_sort)) }
-                        Box {
-                            IconButton(onClick = { overflow = true }) { Icon(Icons.Rounded.MoreVert, contentDescription = stringResource(R.string.explorer_options)) }
-                            DropdownMenu(expanded = overflow, onDismissRequest = { overflow = false }) {
-                                DropdownMenuItem(text = { Text(stringResource(R.string.explorer_refresh_both)) }, onClick = { overflow = false; vm.refreshAll() })
-                                DropdownMenuItem(text = { Text(stringResource(R.string.explorer_jump_to_path_more)) }, onClick = { overflow = false; dialog = Dialog.JumpTo(ui.active) })
-                                DropdownMenuItem(
-                                    text = { Text(stringResource(if (ui.settings.showHidden) R.string.common_hide_hidden else R.string.common_show_hidden)) },
-                                    onClick = { overflow = false; vm.setShowHidden(!ui.settings.showHidden) },
-                                )
-                                val mount = ui.activePane.mount
-                                if (ui.settings.rootAccess && mount != null && mount.point in Mounts.SYSTEM_POINTS) {
-                                    DropdownMenuItem(
-                                        text = { Text(stringResource(if (mount.readOnly) R.string.explorer_mount_rw else R.string.explorer_mount_ro, mount.point)) },
-                                        onClick = { overflow = false; vm.remount(ui.active, writable = mount.readOnly) },
-                                    )
+        CompositionLocalProvider(LocalFileDrag provides drag) {
+            Scaffold(
+                snackbarHost = { SnackbarHost(snackbar) },
+                topBar = {
+                    if (ui.searchActive) {
+                        FilterBar(query = ui.query, onQuery = vm::setQuery, onClose = { vm.setSearchActive(false) })
+                    } else {
+                        TopAppBar(
+                            navigationIcon = {
+                                IconButton(onClick = onOpenDrawer) { Icon(Icons.Rounded.Menu, contentDescription = stringResource(R.string.explorer_menu)) }
+                            },
+                            title = { ExplorerTitle(ui.activePane, visibleItems(ui.activePane, ui.settings, ui.query)) },
+                            actions = {
+                                IconButton(onClick = { vm.setSearchActive(true) }) { Icon(Icons.Rounded.Search, contentDescription = stringResource(R.string.explorer_filter)) }
+                                IconButton(onClick = {
+                                    if (RemoteUri.isRemote(ui.activePane.path)) {
+                                        scope.launch { snackbar.showSnackbar(tr(R.string.explorer_search_local_only)) }
+                                    } else {
+                                        onOpenSearch(ui.activePane.path)
+                                    }
+                                }) {
+                                    Icon(Icons.AutoMirrored.Rounded.ManageSearch, contentDescription = stringResource(R.string.explorer_advanced_search))
                                 }
-                                sshHere?.let { (c, dir) ->
-                                    DropdownMenuItem(
-                                        text = { Text(stringResource(R.string.explorer_ssh_here)) },
-                                        onClick = { overflow = false; termux.openSsh(c.host, c.port, c.username, dir) },
-                                    )
+                                IconButton(onClick = { dialog = Dialog.Sort }) { Icon(Icons.Rounded.SortByAlpha, contentDescription = stringResource(R.string.common_sort)) }
+                                Box {
+                                    IconButton(onClick = { overflow = true }) { Icon(Icons.Rounded.MoreVert, contentDescription = stringResource(R.string.explorer_options)) }
+                                    DropdownMenu(expanded = overflow, onDismissRequest = { overflow = false }) {
+                                        DropdownMenuItem(text = { Text(stringResource(R.string.explorer_refresh_both)) }, onClick = { overflow = false; vm.refreshAll() })
+                                        DropdownMenuItem(text = { Text(stringResource(R.string.explorer_jump_to_path_more)) }, onClick = { overflow = false; dialog = Dialog.JumpTo(ui.active) })
+                                        DropdownMenuItem(
+                                            text = { Text(stringResource(if (ui.settings.showHidden) R.string.common_hide_hidden else R.string.common_show_hidden)) },
+                                            onClick = { overflow = false; vm.setShowHidden(!ui.settings.showHidden) },
+                                        )
+                                        val mount = ui.activePane.mount
+                                        if (ui.settings.rootAccess && mount != null && mount.point in Mounts.SYSTEM_POINTS) {
+                                            DropdownMenuItem(
+                                                text = { Text(stringResource(if (mount.readOnly) R.string.explorer_mount_rw else R.string.explorer_mount_ro, mount.point)) },
+                                                onClick = { overflow = false; vm.remount(ui.active, writable = mount.readOnly) },
+                                            )
+                                        }
+                                        sshHere?.let { (c, dir) ->
+                                            DropdownMenuItem(
+                                                text = { Text(stringResource(R.string.explorer_ssh_here)) },
+                                                onClick = { overflow = false; termux.openSsh(c.host, c.port, c.username, dir) },
+                                            )
+                                        }
+                                    }
                                 }
-                            }
+                            },
+                        )
+                    }
+                },
+                bottomBar = {
+                    ExplorerBottomBar(
+                        selectionCount = ui.activePane.selected.size,
+                        canBack = ui.activePane.history.canBack,
+                        canForward = ui.activePane.history.canForward,
+                        activeIsLeft = ui.active == Pane.LEFT,
+                        dual = dual,
+                        clipboardCount = ui.clipboard?.items?.size ?: 0,
+                        clipboardIsMove = ui.clipboard?.move == true,
+                        selectedFiles = selection.count { !it.isDirectory },
+                        remote = ui.isRemote(ui.active),
+                        projectLabel = project?.kind?.label,
+                        smaliFolder = smaliFolder,
+                        jarFile = jarFile,
+                        vault = ui.isVault(ui.active),
+                        browse = ui.settings.actions.browse,
+                        selection = ui.settings.actions.selection,
+                        showHidden = ui.settings.showHidden,
+                        actions = BottomBarActions(
+                            onBack = { vm.goBack(ui.active) },
+                            onForward = { vm.goForward(ui.active) },
+                            onUp = { vm.navigateUp(ui.active) },
+                            onHome = { vm.goHome(ui.active) },
+                            onSwap = vm::swapPanes,
+                            onNewFolder = { dialog = Dialog.NewFolder(ui.active) },
+                            onNewFile = { dialog = Dialog.NewFile(ui.active) },
+                            onRefresh = { vm.refresh(ui.active) },
+                            onPaste = { vm.paste(ui.active) },
+                            onCancelClipboard = vm::clearClipboard,
+                            onSelectAll = { vm.selectAll(ui.active, visibleOfActive()) },
+                            onClearSelection = { vm.clearSelection(ui.active) },
+                            onCopyToOther = { vm.beginTransfer(move = false) },
+                            onMoveToOther = { vm.beginTransfer(move = true) },
+                            onCopyToClipboard = { vm.copySelectionToClipboard(ui.active, move = false) },
+                            onCutToClipboard = { vm.copySelectionToClipboard(ui.active, move = true) },
+                            onDelete = { dialog = Dialog.Delete },
+                            onRename = { selection.firstOrNull()?.let { dialog = Dialog.Rename(ui.active, it) } },
+                            onCompress = { dialog = Dialog.CreateArchive(ui.active, selectionInOrder()) },
+                            onShare = { IntentUtils.share(context, selection) },
+                            onProperties = { dialog = Dialog.Properties(selection) },
+                            onInvert = { vm.invertSelection(ui.active, visibleOfActive()) },
+                            onBookmarks = { dialog = Dialog.Bookmarks },
+                            onBookmarkFolder = { vm.addBookmarks(listOf(ui.activePane.path)) },
+                            onBookmarkSelection = { vm.addSelectionToBookmarks(ui.active) },
+                            onBatchRename = { dialog = Dialog.BatchRename(ui.active, selectionInOrder()) },
+                            onCreateLinks = { dialog = Dialog.CreateLink(ui.active, selectionInOrder()) },
+                            onMerge = { dialog = Dialog.Merge(ui.active, selectionInOrder().filterNot { it.isDirectory }) },
+                            onCompare = {
+                                val two = selectionInOrder().filterNot { it.isDirectory }
+                                if (two.size == 2) onCompare(two[0], two[1])
+                            },
+                            onNewProject = { dialog = Dialog.NewProject(ui.activePane.path) },
+                            onOpenTerminal = { termux.openTerminal(ui.activePane.path) },
+                            onRunProject = { project?.let { dialog = Dialog.RunProject(it) } },
+                            onSmaliToDex = { single?.let { vm.smaliToDex(ui.active, it) } },
+                            onJarToDex = { single?.let { vm.jarToDex(ui.active, it) } },
+                            onFilter = { vm.setSearchActive(true) },
+                            onSearch = {
+                                if (RemoteUri.isRemote(ui.activePane.path)) {
+                                    scope.launch { snackbar.showSnackbar(tr(R.string.explorer_search_local_only)) }
+                                } else {
+                                    onOpenSearch(ui.activePane.path)
+                                }
+                            },
+                            onSort = { dialog = Dialog.Sort },
+                            onJump = { dialog = Dialog.JumpTo(ui.active) },
+                            onToggleHidden = { vm.setShowHidden(!ui.settings.showHidden) },
+                            onCustomize = onCustomize,
+                            onMoveToVault = { vm.moveSelectionToVault(ui.active) },
+                            onRestore = { vm.restoreFromVault(ui.active) },
+                        ),
+                    )
+                },
+            ) { padding ->
+                Column(Modifier.fillMaxSize().padding(padding)) {
+                    if (bgArchiveTasks.isNotEmpty()) {
+                        ExplorerArchiveTasksBanner(
+                            tasks = bgArchiveTasks,
+                            onCancel = ArchiveBackgroundManager::cancel,
+                            onDismiss = ArchiveBackgroundManager::dismiss,
+                            onReveal = { task ->
+                                val created = task.createdPaths.firstOrNull()
+                                val folder = if (created != null) java.io.File(created).parent ?: task.targetPath else task.targetPath
+                                vm.showInFolder(ui.active, folder, created)
+                                ArchiveBackgroundManager.dismiss(task.id)
+                            },
+                        )
+                    }
+                    Row(
+                        Modifier
+                            .weight(1f)
+                            .fillMaxWidth()
+                            .padding(horizontal = 4.dp),
+                        horizontalArrangement = Arrangement.spacedBy(4.dp),
+                    ) {
+                        val panes = if (dual) listOf(Pane.LEFT, Pane.RIGHT) else listOf(ui.active)
+                        for (pane in panes) {
+                            val state = ui.pane(pane)
+                            val visible = remember(state.items, ui.settings, ui.query) { visibleItems(state, ui.settings, ui.query) }
+                            PaneColumn(
+                                state = state,
+                                visible = visible,
+                                isActive = ui.active == pane,
+                                showActive = dual,
+                                rootPath = rootPath,
+                                onActivate = { vm.setActive(pane) },
+                                onUp = { vm.setActive(pane); vm.navigateUp(pane) },
+                                onOpen = { handleOpen(pane, it) },
+                                onToggleSelect = { vm.toggleSelect(pane, it) },
+                                onItemMenu = { dialog = Dialog.ItemSheet(pane, it) },
+                                onJumpTo = { dialog = Dialog.JumpTo(pane) },
+                                onRefresh = { vm.setActive(pane); vm.refresh(pane) },
+                                modifier = Modifier.weight(1f).fillMaxSize(),
+                                displayPath = if (RemoteUri.isRemote(state.path)) ui.displayPath(state.path) else null,
+                                pane = pane,
+                            )
                         }
-                    },
-                )
-            }
-        },
-        bottomBar = {
-            ExplorerBottomBar(
-                selectionCount = ui.activePane.selected.size,
-                canBack = ui.activePane.history.canBack,
-                canForward = ui.activePane.history.canForward,
-                activeIsLeft = ui.active == Pane.LEFT,
-                dual = dual,
-                clipboardCount = ui.clipboard?.items?.size ?: 0,
-                clipboardIsMove = ui.clipboard?.move == true,
-                selectedFiles = selection.count { !it.isDirectory },
-                remote = ui.isRemote(ui.active),
-                projectLabel = project?.kind?.label,
-                smaliFolder = smaliFolder,
-                jarFile = jarFile,
-                vault = ui.isVault(ui.active),
-                browse = ui.settings.actions.browse,
-                selection = ui.settings.actions.selection,
-                showHidden = ui.settings.showHidden,
-                actions = BottomBarActions(
-                    onBack = { vm.goBack(ui.active) },
-                    onForward = { vm.goForward(ui.active) },
-                    onUp = { vm.navigateUp(ui.active) },
-                    onHome = { vm.goHome(ui.active) },
-                    onSwap = vm::swapPanes,
-                    onNewFolder = { dialog = Dialog.NewFolder(ui.active) },
-                    onNewFile = { dialog = Dialog.NewFile(ui.active) },
-                    onRefresh = { vm.refresh(ui.active) },
-                    onPaste = { vm.paste(ui.active) },
-                    onCancelClipboard = vm::clearClipboard,
-                    onSelectAll = { vm.selectAll(ui.active, visibleOfActive()) },
-                    onClearSelection = { vm.clearSelection(ui.active) },
-                    onCopyToOther = { vm.beginTransfer(move = false) },
-                    onMoveToOther = { vm.beginTransfer(move = true) },
-                    onCopyToClipboard = { vm.copySelectionToClipboard(ui.active, move = false) },
-                    onCutToClipboard = { vm.copySelectionToClipboard(ui.active, move = true) },
-                    onDelete = { dialog = Dialog.Delete },
-                    onRename = { selection.firstOrNull()?.let { dialog = Dialog.Rename(ui.active, it) } },
-                    onCompress = { dialog = Dialog.CreateArchive(ui.active, selectionInOrder()) },
-                    onShare = { IntentUtils.share(context, selection) },
-                    onProperties = { dialog = Dialog.Properties(selection) },
-                    onInvert = { vm.invertSelection(ui.active, visibleOfActive()) },
-                    onBookmarks = { dialog = Dialog.Bookmarks },
-                    onBookmarkFolder = { vm.addBookmarks(listOf(ui.activePane.path)) },
-                    onBookmarkSelection = { vm.addSelectionToBookmarks(ui.active) },
-                    onBatchRename = { dialog = Dialog.BatchRename(ui.active, selectionInOrder()) },
-                    onCreateLinks = { dialog = Dialog.CreateLink(ui.active, selectionInOrder()) },
-                    onMerge = { dialog = Dialog.Merge(ui.active, selectionInOrder().filterNot { it.isDirectory }) },
-                    onCompare = {
-                        val two = selectionInOrder().filterNot { it.isDirectory }
-                        if (two.size == 2) onCompare(two[0], two[1])
-                    },
-                    onNewProject = { dialog = Dialog.NewProject(ui.activePane.path) },
-                    onOpenTerminal = { termux.openTerminal(ui.activePane.path) },
-                    onRunProject = { project?.let { dialog = Dialog.RunProject(it) } },
-                    onSmaliToDex = { single?.let { vm.smaliToDex(ui.active, it) } },
-                    onJarToDex = { single?.let { vm.jarToDex(ui.active, it) } },
-                    onFilter = { vm.setSearchActive(true) },
-                    onSearch = {
-                        if (RemoteUri.isRemote(ui.activePane.path)) {
-                            scope.launch { snackbar.showSnackbar(tr(R.string.explorer_search_local_only)) }
-                        } else {
-                            onOpenSearch(ui.activePane.path)
-                        }
-                    },
-                    onSort = { dialog = Dialog.Sort },
-                    onJump = { dialog = Dialog.JumpTo(ui.active) },
-                    onToggleHidden = { vm.setShowHidden(!ui.settings.showHidden) },
-                    onCustomize = onCustomize,
-                    onMoveToVault = { vm.moveSelectionToVault(ui.active) },
-                    onRestore = { vm.restoreFromVault(ui.active) },
-                ),
-            )
-        },
-    ) { padding ->
-        Row(
-            Modifier
-                .fillMaxSize()
-                .padding(padding)
-                .padding(horizontal = 4.dp),
-            horizontalArrangement = Arrangement.spacedBy(4.dp),
-        ) {
-            val panes = if (dual) listOf(Pane.LEFT, Pane.RIGHT) else listOf(ui.active)
-            for (pane in panes) {
-                val state = ui.pane(pane)
-                val visible = remember(state.items, ui.settings, ui.query) { visibleItems(state, ui.settings, ui.query) }
-                PaneColumn(
-                    state = state,
-                    visible = visible,
-                    isActive = ui.active == pane,
-                    showActive = dual,
-                    rootPath = rootPath,
-                    onActivate = { vm.setActive(pane) },
-                    onUp = { vm.setActive(pane); vm.navigateUp(pane) },
-                    onOpen = { handleOpen(pane, it) },
-                    onToggleSelect = { vm.toggleSelect(pane, it) },
-                    onItemMenu = { dialog = Dialog.ItemSheet(pane, it) },
-                    onJumpTo = { dialog = Dialog.JumpTo(pane) },
-                    onRefresh = { vm.setActive(pane); vm.refresh(pane) },
-                    modifier = Modifier.weight(1f).fillMaxSize(),
-                    displayPath = if (RemoteUri.isRemote(state.path)) ui.displayPath(state.path) else null,
-                    pane = pane,
-                )
+                    }
+                }
             }
         }
-    }
-    }
-    DragLayer(drag) { host[0]?.positionInRoot() ?: Offset.Zero }
+        DragLayer(drag) { host[0]?.positionInRoot() ?: Offset.Zero }
     }
 
     when (val d = dialog) {
@@ -454,15 +480,33 @@ fun ExplorerScreen(
             ),
             onDismiss = { dialog = Dialog.None },
         )
-        is Dialog.CreateArchive -> CreateArchiveDialog(
-            items = d.items,
-            defaultName = archiveName(d.items, ui.pane(d.pane).path),
-            onConfirm = { name, options, independent ->
-                vm.createArchive(d.pane, d.items, name, options, independent)
-                dialog = Dialog.None
-            },
-            onDismiss = { dialog = Dialog.None },
-        )
+        is Dialog.CreateArchive -> {
+            val currentDir = ui.pane(d.pane).path
+            val otherDir = if (dual) {
+                ui.pane(d.pane.other).path.takeIf { !RemoteUri.isRemote(it) && it != currentDir }
+            } else {
+                null
+            }
+            CreateArchiveDialog(
+                items = d.items,
+                defaultName = archiveName(d.items, currentDir),
+                defaultDir = currentDir,
+                otherPaneDir = otherDir,
+                onConfirm = { name, destDir, options, independent, inBackground ->
+                    vm.createArchive(
+                        pane = d.pane,
+                        items = d.items,
+                        name = name,
+                        options = options,
+                        independent = independent,
+                        destDir = destDir,
+                        inBackground = inBackground,
+                    )
+                    dialog = Dialog.None
+                },
+                onDismiss = { dialog = Dialog.None },
+            )
+        }
         is Dialog.BatchRename -> BatchRenameDialog(
             items = d.items,
             history = ui.renameHistory,
@@ -671,6 +715,73 @@ fun ExplorerScreen(
         DisposableEffect(view) {
             view.keepScreenOn = true
             onDispose { view.keepScreenOn = false }
+        }
+    }
+}
+
+@Composable
+private fun ExplorerArchiveTasksBanner(
+    tasks: List<ArchiveBackgroundTask>,
+    onCancel: (String) -> Unit,
+    onDismiss: (String) -> Unit,
+    onReveal: (ArchiveBackgroundTask) -> Unit,
+) {
+    val task = tasks.firstOrNull() ?: return
+    Surface(
+        color = MaterialTheme.colorScheme.secondaryContainer,
+        shape = RoundedCornerShape(16.dp),
+        modifier = Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 4.dp),
+    ) {
+        Column(Modifier.padding(horizontal = 12.dp, vertical = 8.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Column(Modifier.weight(1f)) {
+                    Text(
+                        task.title,
+                        style = MaterialTheme.typography.labelLarge,
+                        fontWeight = FontWeight.SemiBold,
+                        color = MaterialTheme.colorScheme.onSecondaryContainer,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                    val subtitle = when (task.status) {
+                        ArchiveTaskStatus.RUNNING -> task.currentName.ifBlank { "Processing in background…" }
+                        ArchiveTaskStatus.COMPLETED -> "Completed · ${task.targetPath}"
+                        ArchiveTaskStatus.FAILED -> task.errorMessage ?: "Failed"
+                        ArchiveTaskStatus.CANCELLED -> "Cancelled"
+                    }
+                    Text(
+                        subtitle,
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSecondaryContainer.copy(alpha = 0.8f),
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
+                when {
+                    task.isActive -> TextButton(onClick = { onCancel(task.id) }) {
+                        Text(stringResource(R.string.common_cancel))
+                    }
+                    task.status == ArchiveTaskStatus.COMPLETED -> {
+                        TextButton(onClick = { onReveal(task) }) {
+                            Text(stringResource(R.string.explorer_go))
+                        }
+                        IconButton(onClick = { onDismiss(task.id) }, modifier = Modifier.size(32.dp)) {
+                            Icon(Icons.Rounded.Close, contentDescription = stringResource(R.string.common_close), modifier = Modifier.size(18.dp))
+                        }
+                    }
+                    else -> IconButton(onClick = { onDismiss(task.id) }, modifier = Modifier.size(32.dp)) {
+                        Icon(Icons.Rounded.Close, contentDescription = stringResource(R.string.common_close), modifier = Modifier.size(18.dp))
+                    }
+                }
+            }
+            if (task.isActive) {
+                val frac = task.progressFraction
+                if (frac != null) {
+                    LinearProgressIndicator(progress = { frac }, modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(4.dp)))
+                } else {
+                    LinearProgressIndicator(modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(4.dp)))
+                }
+            }
         }
     }
 }
