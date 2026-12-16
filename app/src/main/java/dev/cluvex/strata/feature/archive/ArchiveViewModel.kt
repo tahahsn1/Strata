@@ -15,24 +15,27 @@ import dev.cluvex.strata.core.archive.WrongPasswordException
 import dev.cluvex.strata.core.archive.ZipEditor
 import dev.cluvex.strata.core.build.BuildRun
 import dev.cluvex.strata.core.fs.FsUtil
+import dev.cluvex.strata.core.fs.OpProgress
 import dev.cluvex.strata.core.i18n.tr
 import dev.cluvex.strata.core.i18n.trPlural
 import dev.cluvex.strata.core.res.ArscDocument
 import dev.cluvex.strata.core.res.AxmlCodec
 import dev.cluvex.strata.core.res.AxmlEncodeException
 import dev.cluvex.strata.core.res.BinaryResources
-import dev.cluvex.strata.core.fs.OpProgress
 import dev.cluvex.strata.core.sound.UiSound
 import dev.cluvex.strata.core.sound.UiSounds
 import dev.cluvex.strata.feature.explorer.TaskState
 import dev.cluvex.strata.feature.explorer.taskState
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import java.io.File
 import java.security.MessageDigest
@@ -55,6 +58,7 @@ data class ArchiveUiState(
     val path: String = "",
     val dir: String = "",
     val entries: List<ArchiveEntry> = emptyList(),
+    val thumbnails: Map<String, String> = emptyMap(),
     val loading: Boolean = true,
     val error: String? = null,
     val passwordNeeded: Boolean = false,
@@ -83,6 +87,8 @@ class ArchiveViewModel(app: Application) : AndroidViewModel(app) {
     private var password: CharArray? = null
     private var stamp = 0L
     private val opened = LinkedHashMap<String, OpenedEntry>()
+    private val extractMutex = Mutex()
+    private var thumbJob: Job? = null
 
     private val cacheRoot: File get() = File(getApplication<Application>().cacheDir, "archive/" + digest(_state.value.path))
 
@@ -93,36 +99,46 @@ class ArchiveViewModel(app: Application) : AndroidViewModel(app) {
             checkModified()
             return
         }
+        thumbJob?.cancel()
+        password?.fill('\u0000')
+        password = null
         _state.value = ArchiveUiState(path = path)
         opened.clear()
         reload(keepDir = false)
     }
 
     private fun reload(keepDir: Boolean) {
+        thumbJob?.cancel()
         val path = _state.value.path
         viewModelScope.launch {
             _state.update { it.copy(loading = true, error = null) }
             val file = File(path)
-            val result = runCatching { withContext(Dispatchers.IO) { ArchiveReader.list(file, password) } }
+            val result = runCatching { withContext(Dispatchers.IO) { ArchiveReader.list(file, password?.copyOf()) } }
             result.onSuccess { list ->
                 tree = ArchiveTree(list)
                 stamp = file.lastModified()
                 val dir = _state.value.dir.takeIf { keepDir && tree.isDirectory(it) } ?: ""
+                val entries = sorted(tree.list(dir))
                 _state.update {
                     it.copy(
                         loading = false,
                         dir = dir,
-                        entries = sorted(tree.list(dir)),
+                        entries = entries,
                         passwordNeeded = false,
                         wrongPassword = false,
                         selected = it.selected.filterTo(HashSet()) { s -> tree[s] != null },
                         totalEntries = tree.size,
                     )
                 }
+                prefetchThumbnails(entries)
             }.onFailure { e ->
                 when (e) {
                     is PasswordRequiredException -> _state.update { it.copy(loading = false, passwordNeeded = true) }
-                    is WrongPasswordException -> _state.update { it.copy(loading = false, passwordNeeded = true, wrongPassword = true) }
+                    is WrongPasswordException -> {
+                        password?.fill('\u0000')
+                        password = null
+                        _state.update { it.copy(loading = false, passwordNeeded = true, wrongPassword = true) }
+                    }
                     else -> _state.update { it.copy(loading = false, error = e.message ?: e.javaClass.simpleName) }
                 }
             }
@@ -131,14 +147,20 @@ class ArchiveViewModel(app: Application) : AndroidViewModel(app) {
 
     fun submitPassword(value: CharArray) {
         password?.fill('\u0000')
-        password = value
-        if (tree.size == 0 || _state.value.passwordNeeded) reload(keepDir = true)
+        password = value.copyOf()
+        if (tree.size == 0 || _state.value.passwordNeeded) {
+            reload(keepDir = true)
+        } else {
+            prefetchThumbnails(_state.value.entries)
+        }
     }
 
     fun enter(dir: String) {
         if (!tree.isDirectory(dir)) return
         val clean = ArchiveTree.normalize(dir)
-        _state.update { it.copy(dir = clean, entries = sorted(tree.list(clean)), selected = emptySet()) }
+        val entries = sorted(tree.list(clean))
+        _state.update { it.copy(dir = clean, entries = entries, selected = emptySet()) }
+        prefetchThumbnails(entries)
     }
 
     fun up(): Boolean {
@@ -155,14 +177,125 @@ class ArchiveViewModel(app: Application) : AndroidViewModel(app) {
     fun selectAll() = _state.update { s -> s.copy(selected = s.entries.mapTo(HashSet()) { it.path }) }
     fun clearSelection() = _state.update { it.copy(selected = emptySet()) }
 
+    private fun prefetchThumbnails(entries: List<ArchiveEntry>) {
+        thumbJob?.cancel()
+        val images = entries.filter { !it.isDirectory && isImageName(it.name) }
+        if (images.isEmpty()) return
+        val archivePath = _state.value.path
+        val root = cacheRoot
+        thumbJob = viewModelScope.launch(Dispatchers.IO) {
+            val ready = LinkedHashMap<String, String>()
+            val missing = ArrayList<ArchiveEntry>()
+            for (img in images) {
+                val f = File(root, img.path)
+                if (f.isFile && f.length() > 0L) {
+                    ready[img.path] = f.path
+                } else {
+                    missing.add(img)
+                }
+            }
+            if (ready.isNotEmpty()) {
+                _state.update { it.copy(thumbnails = it.thumbnails + ready) }
+            }
+            for (batch in missing.chunked(8)) {
+                val batchPaths = batch.mapTo(LinkedHashSet()) { it.path }
+                val ok = try {
+                    extractMutex.withLock {
+                        root.mkdirs()
+                        ArchiveManager.extract(
+                            archivePath,
+                            root.path,
+                            password = password?.copyOf(),
+                            selection = ArchiveSelection(batchPaths),
+                        ).collect { }
+                    }
+                    true
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (_: PasswordRequiredException) {
+                    false
+                } catch (_: WrongPasswordException) {
+                    false
+                } catch (_: Exception) {
+                    true
+                }
+                if (!ok) break
+                val added = LinkedHashMap<String, String>()
+                for (img in batch) {
+                    val f = File(root, img.path)
+                    if (f.isFile && f.length() > 0L) added[img.path] = f.path
+                }
+                if (added.isNotEmpty()) {
+                    _state.update { it.copy(thumbnails = it.thumbnails + added) }
+                }
+            }
+        }
+    }
+
     suspend fun materialize(entry: ArchiveEntry): File {
-        opened[entry.path]?.file?.takeIf { it.isFile }?.let { return it }
+        val isImg = !entry.isDirectory && isImageName(entry.name)
         val path = _state.value.path
-        val target = File(cacheRoot, entry.path)
-        withContext(Dispatchers.IO) {
-            target.parentFile?.mkdirs()
-            ArchiveManager.extract(path, cacheRoot.path, password = password, selection = ArchiveSelection(setOf(entry.path)))
-                .collect { }
+        val root = cacheRoot
+        val target = File(root, entry.path)
+
+        if (isImg) {
+            thumbJob?.cancel()
+            val siblingImages = _state.value.entries.filter { !it.isDirectory && isImageName(it.name) }
+            val missing = siblingImages
+                .map { it.path }
+                .filterTo(LinkedHashSet()) { p ->
+                    val f = File(root, p)
+                    !f.isFile || f.length() == 0L
+                }
+            if (missing.isNotEmpty()) {
+                try {
+                    withContext(Dispatchers.IO) {
+                        extractMutex.withLock {
+                            root.mkdirs()
+                            ArchiveManager.extract(
+                                path,
+                                root.path,
+                                password = password?.copyOf(),
+                                selection = ArchiveSelection(missing),
+                            ).collect { }
+                        }
+                    }
+                } catch (e: WrongPasswordException) {
+                    password?.fill('\u0000')
+                    password = null
+                    throw e
+                }
+            }
+            val added = LinkedHashMap<String, String>()
+            for (img in siblingImages) {
+                val f = File(root, img.path)
+                if (f.isFile && f.length() > 0L) added[img.path] = f.path
+            }
+            if (added.isNotEmpty()) {
+                _state.update { it.copy(thumbnails = it.thumbnails + added) }
+            }
+            if (!target.isFile) throw java.io.IOException(tr(R.string.archive_couldnt_extract, entry.name))
+            opened[entry.path] = OpenedEntry(entry.path, target, target.lastModified(), target.length())
+            return target
+        }
+
+        opened[entry.path]?.file?.takeIf { it.isFile }?.let { return it }
+        try {
+            withContext(Dispatchers.IO) {
+                extractMutex.withLock {
+                    target.parentFile?.mkdirs()
+                    ArchiveManager.extract(
+                        path,
+                        root.path,
+                        password = password?.copyOf(),
+                        selection = ArchiveSelection(setOf(entry.path)),
+                    ).collect { }
+                }
+            }
+        } catch (e: WrongPasswordException) {
+            password?.fill('\u0000')
+            password = null
+            throw e
         }
         if (!target.isFile) throw java.io.IOException(tr(R.string.archive_couldnt_extract, entry.name))
         val decoded = withContext(Dispatchers.IO) { decodeIfBinary(entry, target) }
@@ -292,7 +425,7 @@ class ArchiveViewModel(app: Application) : AndroidViewModel(app) {
             val title = tr(R.string.archive_extracting)
             _state.update { it.copy(task = TaskState(title, indeterminate = true)) }
             try {
-                ArchiveManager.extract(s.path, destDir, password = password, selection = selection).collect { p ->
+                ArchiveManager.extract(s.path, destDir, password = password?.copyOf(), selection = selection).collect { p ->
                     if (p is OpProgress.Running) _state.update { it.copy(task = taskState(title, p)) }
                 }
                 _state.update { it.copy(task = null, selected = emptySet(), message = tr(R.string.archive_extracted_to, destDir)) }
@@ -362,12 +495,20 @@ class ArchiveViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     override fun onCleared() {
+        thumbJob?.cancel()
         password?.fill('\u0000')
         val root = runCatching { cacheRoot }.getOrNull()
         if (root != null && _state.value.path.isNotEmpty()) FsUtil.deleteRecursively(root)
     }
 
     private companion object {
+        val IMAGE_EXTENSIONS = setOf("jpg", "jpeg", "png", "webp", "gif", "bmp", "heic", "heif", "avif", "ico")
+
+        fun isImageName(name: String): Boolean {
+            val ext = name.substringAfterLast('.', "").lowercase()
+            return ext in IMAGE_EXTENSIONS
+        }
+
         fun sorted(list: List<ArchiveEntry>): List<ArchiveEntry> =
             list.sortedWith(compareBy<ArchiveEntry>({ !it.isDirectory }, { it.name.lowercase() }))
 
