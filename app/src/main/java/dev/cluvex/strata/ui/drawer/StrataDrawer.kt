@@ -14,7 +14,7 @@ import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.scale
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.animation.core.Animatable
-import androidx.compose.animation.core.EaseOutBack
+import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.RepeatMode
 import androidx.compose.animation.core.animateFloat
@@ -148,11 +148,12 @@ fun StrataDrawerContent(
     actions: DrawerActions,
 ) {
     val reduced = LocalAppearance.current.motion == MotionStyle.REDUCED
+    val active = !closed
     val entrance = remember { Animatable(if (reduced) 1f else 0f) }
     LaunchedEffect(open, closed, reduced) {
         when {
             reduced -> entrance.snapTo(1f)
-            open -> entrance.animateTo(1f, tween(900, easing = LinearEasing))
+            open -> entrance.animateTo(1f, tween(380, easing = FastOutSlowInEasing))
             closed -> entrance.snapTo(0f)
         }
     }
@@ -160,11 +161,11 @@ fun StrataDrawerContent(
     fun Modifier.stagger(): Modifier {
         val index = section++
         return graphicsLayer {
-            val local = ((entrance.value - index * 0.04f) / 0.4f).coerceIn(0f, 1f)
-            val eased = EaseOutBack.transform(local)
-            alpha = local
-            translationY = (1f - eased) * 28.dp.toPx()
-            val s = 0.94f + 0.06f * eased
+            val local = ((entrance.value - index * 0.025f) / 0.6f).coerceIn(0f, 1f)
+            val eased = FastOutSlowInEasing.transform(local)
+            alpha = eased
+            translationY = (1f - eased) * 14.dp.toPx()
+            val s = 0.97f + 0.03f * eased
             scaleX = s
             scaleY = s
         }
@@ -177,8 +178,8 @@ fun StrataDrawerContent(
             .padding(top = 18.dp, bottom = 20.dp)
             .testTag("strata-drawer"),
     ) {
-        Brand(reduced, Modifier.stagger())
-        StorageStrata(root, !closed, reduced, Modifier.stagger().padding(top = 16.dp)) { actions.onShortcut(root) }
+        Brand(active, reduced, Modifier.stagger())
+        StorageStrata(root, active, reduced, Modifier.stagger().padding(top = 16.dp)) { actions.onShortcut(root) }
 
         SectionTitle(stringResource(R.string.drawer_places), Modifier.stagger())
         val places = remember(root) {
@@ -268,10 +269,10 @@ fun StrataDrawerContent(
 
 @OptIn(ExperimentalMaterial3ExpressiveApi::class)
 @Composable
-private fun Brand(reduced: Boolean, modifier: Modifier) {
+private fun Brand(active: Boolean, reduced: Boolean, modifier: Modifier) {
     val colors = MaterialTheme.colorScheme
     Row(modifier.fillMaxWidth().padding(start = 4.dp), verticalAlignment = Alignment.CenterVertically) {
-        StrataMark(reduced, Modifier.size(40.dp))
+        StrataMark(active, reduced, Modifier.size(40.dp))
         Column(Modifier.padding(start = 12.dp)) {
             Text("Strata", style = MaterialTheme.typography.headlineSmallEmphasized, color = colors.onSurface)
             Text(stringResource(R.string.drawer_tagline), style = MaterialTheme.typography.labelMedium, color = colors.onSurfaceVariant)
@@ -280,10 +281,10 @@ private fun Brand(reduced: Boolean, modifier: Modifier) {
 }
 
 @Composable
-private fun StrataMark(reduced: Boolean, modifier: Modifier) {
+private fun StrataMark(active: Boolean, reduced: Boolean, modifier: Modifier) {
     val colors = MaterialTheme.colorScheme
     val layers = listOf(colors.secondary, colors.tertiary, colors.primary)
-    val drift = if (reduced) {
+    val drift = if (reduced || !active) {
         0f
     } else {
         val t = rememberInfiniteTransition()
@@ -337,15 +338,15 @@ private fun StorageStrata(path: String, open: Boolean, reduced: Boolean, modifie
                     Text(stringResource(R.string.ui_percent, (used * 100).roundToInt()), style = MaterialTheme.typography.labelLarge, color = colors.onPrimaryContainer)
                 }
             }
-            StrataGauge(fill, reduced, Modifier.fillMaxWidth().padding(top = 14.dp).height(30.dp))
+            StrataGauge(fill, open, reduced, Modifier.fillMaxWidth().padding(top = 14.dp).height(30.dp))
         }
     }
 }
 
 @Composable
-private fun StrataGauge(fill: Float, reduced: Boolean, modifier: Modifier) {
+private fun StrataGauge(fill: Float, active: Boolean, reduced: Boolean, modifier: Modifier) {
     val colors = MaterialTheme.colorScheme
-    val phase = if (reduced) {
+    val phase = if (reduced || !active) {
         0f
     } else {
         val t = rememberInfiniteTransition()
