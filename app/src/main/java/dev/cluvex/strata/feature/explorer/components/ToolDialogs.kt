@@ -1,6 +1,10 @@
 package dev.cluvex.strata.feature.explorer.components
 
+import android.os.Environment
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
@@ -8,38 +12,51 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.selection.toggleable
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.ArrowDownward
 import androidx.compose.material.icons.rounded.ArrowUpward
+import androidx.compose.material.icons.rounded.CreateNewFolder
+import androidx.compose.material.icons.rounded.Folder
+import androidx.compose.material.icons.rounded.FolderOpen
 import androidx.compose.material.icons.rounded.Visibility
 import androidx.compose.material.icons.rounded.VisibilityOff
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Checkbox
+import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.LoadingIndicator
 import androidx.compose.material3.LocalTextStyle
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.RadioButton
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusProperties
 import androidx.compose.ui.focus.focusRequester
@@ -47,12 +64,13 @@ import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.input.VisualTransformation
-import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.style.TextDirection
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -64,12 +82,15 @@ import dev.cluvex.strata.core.crypto.FileCipher
 import dev.cluvex.strata.core.fs.FileOperations
 import dev.cluvex.strata.core.fs.FsUtil
 import dev.cluvex.strata.core.fs.LinkRequest
-import dev.cluvex.strata.core.pdf.PdfMerger
 import dev.cluvex.strata.core.model.FileItem
+import dev.cluvex.strata.core.pdf.PdfMerger
 import dev.cluvex.strata.core.tools.FileSplitter
 import dev.cluvex.strata.core.tools.SplitMethod
 import dev.cluvex.strata.core.util.Formatters
 import dev.cluvex.strata.core.util.NaturalOrder
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
+import java.io.File
 
 @Composable
 private fun CheckRow(label: String, checked: Boolean, enabled: Boolean = true, onChange: (Boolean) -> Unit) {
@@ -151,18 +172,43 @@ private fun Hint(text: String, error: Boolean = false) {
 fun CreateArchiveDialog(
     items: List<FileItem>,
     defaultName: String,
-    onConfirm: (name: String, options: ArchiveOptions, independent: Boolean) -> Unit,
+    defaultDir: String,
+    otherPaneDir: String? = null,
+    onConfirm: (name: String, destDir: String, options: ArchiveOptions, independent: Boolean, inBackground: Boolean) -> Unit,
     onDismiss: () -> Unit,
 ) {
     var name by remember { mutableStateOf(defaultName) }
+    var destDir by remember(defaultDir) { mutableStateOf(defaultDir) }
     var format by remember { mutableStateOf(ArchiveFormat.ZIP) }
     var level by remember { mutableStateOf(CompressionLevel.NORMAL) }
     var password by remember { mutableStateOf("") }
     var encryptNames by remember { mutableStateOf(false) }
     var independent by remember { mutableStateOf(false) }
+    var inBackground by remember { mutableStateOf(false) }
+    var showPicker by remember { mutableStateOf(false) }
+
     val fileName = format.fileName(name)
     val nameError = if (independent) null else FileOperations.validateName(fileName).takeIf { name.isNotBlank() }
     val canEncryptNames = format == ArchiveFormat.SEVEN_Z && password.isNotEmpty()
+
+    if (showPicker) {
+        val initialDir = remember(destDir) {
+            val f = File(destDir.trim())
+            when {
+                f.isDirectory -> f
+                f.parentFile?.isDirectory == true -> f.parentFile!!
+                else -> Environment.getExternalStorageDirectory() ?: File("/")
+            }
+        }
+        ArchiveDestPickerDialog(
+            initialDir = initialDir,
+            onSelect = { selected ->
+                destDir = selected
+                showPicker = false
+            },
+            onDismiss = { showPicker = false },
+        )
+    }
 
     AlertDialog(
         onDismissRequest = onDismiss,
@@ -179,6 +225,33 @@ fun CreateArchiveDialog(
                     supportingText = { Text(if (independent) stringResource(R.string.explorer_archive_each_named) else nameError ?: fileName) },
                     modifier = Modifier.fillMaxWidth(),
                 )
+                OutlinedTextField(
+                    value = destDir,
+                    onValueChange = { destDir = it },
+                    label = { Text(stringResource(R.string.common_path)) },
+                    singleLine = true,
+                    textStyle = MaterialTheme.typography.bodySmall.copy(fontFamily = FontFamily.Monospace, textDirection = TextDirection.Ltr),
+                    trailingIcon = {
+                        IconButton(onClick = { showPicker = true }) {
+                            Icon(Icons.Rounded.FolderOpen, contentDescription = stringResource(R.string.common_path))
+                        }
+                    },
+                    modifier = Modifier.fillMaxWidth(),
+                )
+                if (otherPaneDir != null && otherPaneDir != defaultDir) {
+                    FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        FilterChip(
+                            selected = destDir.trim() == defaultDir,
+                            onClick = { destDir = defaultDir },
+                            label = { Text("Current folder") },
+                        )
+                        FilterChip(
+                            selected = destDir.trim() == otherPaneDir,
+                            onClick = { destDir = otherPaneDir },
+                            label = { Text(stringResource(R.string.archive_other_pane_folder)) },
+                        )
+                    }
+                }
                 Text(stringResource(R.string.explorer_format), style = MaterialTheme.typography.labelLarge)
                 FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                     ArchiveFormat.entries.forEach { f ->
@@ -210,6 +283,7 @@ fun CreateArchiveDialog(
                 )
                 CheckRow(stringResource(R.string.explorer_encrypt_names), encryptNames && canEncryptNames, enabled = canEncryptNames) { encryptNames = it }
                 if (items.size > 1) CheckRow(stringResource(R.string.explorer_compress_each), independent) { independent = it }
+                CheckRow("Compress in background", inBackground) { inBackground = it }
             }
         },
         confirmButton = {
@@ -221,12 +295,173 @@ fun CreateArchiveDialog(
                         password = password.takeIf { it.isNotEmpty() && format.supportsPassword }?.toCharArray(),
                         encryptNames = encryptNames && canEncryptNames,
                     )
-                    onConfirm(name.trim(), options, independent)
+                    onConfirm(name.trim(), destDir.trim(), options, independent, inBackground)
                 },
-                enabled = independent || (name.isNotBlank() && nameError == null),
+                enabled = destDir.isNotBlank() && (independent || (name.isNotBlank() && nameError == null)),
             ) { Text(stringResource(R.string.explorer_compress)) }
         },
         dismissButton = { TextButton(onClick = onDismiss) { Text(stringResource(R.string.common_cancel)) } },
+    )
+}
+
+@OptIn(ExperimentalMaterial3ExpressiveApi::class)
+@Composable
+private fun ArchiveDestPickerDialog(
+    initialDir: File,
+    onSelect: (String) -> Unit,
+    onDismiss: () -> Unit,
+) {
+    val storageRoot = remember { Environment.getExternalStorageDirectory()?.absolutePath ?: "/storage/emulated/0" }
+    var currentDir by remember(initialDir) { mutableStateOf(initialDir) }
+    var refreshKey by remember { mutableIntStateOf(0) }
+    var showNewFolder by remember { mutableStateOf(false) }
+
+    val folders by produceState<List<File>?>(null, currentDir, refreshKey) {
+        value = withContext(Dispatchers.IO) {
+            currentDir.listFiles()
+                ?.filter { it.isDirectory && !it.isHidden }
+                ?.sortedBy { it.name.lowercase() }
+                ?: emptyList()
+        }
+    }
+    val parent = currentDir.parentFile
+    val canGoUp = remember(currentDir, storageRoot) {
+        parent != null && (currentDir.absolutePath != storageRoot || parent.listFiles() != null) && parent.canRead()
+    }
+    val colors = MaterialTheme.colorScheme
+    val listState = rememberLazyListState()
+    LaunchedEffect(currentDir) { listState.scrollToItem(0) }
+
+    if (showNewFolder) {
+        InputDialog(
+            title = stringResource(R.string.common_new_folder),
+            label = stringResource(R.string.explorer_folder_name),
+            initial = "",
+            select = InputSelection.ALL,
+            onConfirm = { folderName ->
+                val clean = folderName.trim()
+                if (clean.isNotEmpty() && !clean.contains('/')) {
+                    val created = File(currentDir, clean)
+                    if (created.mkdirs() || created.isDirectory) {
+                        currentDir = created
+                        refreshKey++
+                    }
+                }
+                showNewFolder = false
+            },
+            onDismiss = { showNewFolder = false },
+        )
+    }
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = {
+            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                Text(stringResource(R.string.common_path), modifier = Modifier.weight(1f))
+                IconButton(onClick = { showNewFolder = true }) {
+                    Icon(Icons.Rounded.CreateNewFolder, contentDescription = stringResource(R.string.common_new_folder))
+                }
+            }
+        },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Surface(
+                    color = colors.surfaceContainerHigh,
+                    shape = RoundedCornerShape(16.dp),
+                    modifier = Modifier.fillMaxWidth(),
+                ) {
+                    Column(Modifier.padding(horizontal = 12.dp, vertical = 8.dp)) {
+                        Text(
+                            currentDir.name.ifBlank { "/" },
+                            style = MaterialTheme.typography.titleSmall,
+                            fontWeight = FontWeight.SemiBold,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                        Text(
+                            currentDir.absolutePath,
+                            style = MaterialTheme.typography.labelSmall.copy(fontFamily = FontFamily.Monospace, textDirection = TextDirection.Ltr),
+                            color = colors.onSurfaceVariant,
+                            maxLines = 1,
+                            overflow = TextOverflow.StartEllipsis,
+                        )
+                    }
+                }
+                Box(Modifier.fillMaxWidth().heightIn(min = 180.dp, max = 320.dp)) {
+                    val items = folders
+                    if (items == null) {
+                        LoadingIndicator(Modifier.align(Alignment.Center))
+                    } else {
+                        LazyColumn(
+                            state = listState,
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalArrangement = Arrangement.spacedBy(2.dp),
+                        ) {
+                            if (canGoUp && parent != null) {
+                                item(key = "..") {
+                                    Row(
+                                        Modifier
+                                            .fillMaxWidth()
+                                            .clip(RoundedCornerShape(14.dp))
+                                            .clickable { currentDir = parent }
+                                            .padding(horizontal = 6.dp, vertical = 6.dp),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                    ) {
+                                        Box(
+                                            Modifier.size(40.dp).clip(RoundedCornerShape(12.dp)).background(colors.surfaceVariant),
+                                            contentAlignment = Alignment.Center,
+                                        ) {
+                                            Icon(Icons.Rounded.ArrowUpward, contentDescription = null, tint = colors.onSurfaceVariant)
+                                        }
+                                        Text("..", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold, modifier = Modifier.padding(start = 12.dp))
+                                    }
+                                }
+                            }
+                            if (items.isEmpty()) {
+                                item(key = "empty") {
+                                    Text(
+                                        stringResource(R.string.archive_empty_folder),
+                                        style = MaterialTheme.typography.bodyMedium,
+                                        color = colors.onSurfaceVariant,
+                                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 24.dp),
+                                    )
+                                }
+                            }
+                            items(items, key = { it.absolutePath }) { dir ->
+                                Row(
+                                    Modifier
+                                        .fillMaxWidth()
+                                        .clip(RoundedCornerShape(14.dp))
+                                        .clickable { currentDir = dir }
+                                        .padding(horizontal = 6.dp, vertical = 6.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                ) {
+                                    Box(
+                                        Modifier.size(40.dp).clip(RoundedCornerShape(12.dp)).background(colors.secondaryContainer),
+                                        contentAlignment = Alignment.Center,
+                                    ) {
+                                        Icon(Icons.Rounded.Folder, contentDescription = null, tint = colors.onSecondaryContainer)
+                                    }
+                                    Text(
+                                        dir.name,
+                                        style = MaterialTheme.typography.titleMedium,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                        modifier = Modifier.padding(start = 12.dp),
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        },
+        confirmButton = {
+            TextButton(onClick = { onSelect(currentDir.absolutePath) }) { Text(stringResource(R.string.common_ok)) }
+        },
+        dismissButton = {
+            TextButton(onClick = onDismiss) { Text(stringResource(R.string.common_cancel)) }
+        },
     )
 }
 
