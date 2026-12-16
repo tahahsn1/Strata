@@ -3,7 +3,6 @@ package dev.cluvex.strata.ui.drawer
 import android.os.StatFs
 import androidx.annotation.StringRes
 import androidx.compose.animation.core.FastOutSlowInEasing
-import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.snap
 import androidx.compose.animation.core.spring
@@ -84,6 +83,7 @@ import androidx.compose.ui.graphics.drawscope.scale
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.heading
@@ -96,6 +96,7 @@ import com.materialkolor.hct.Hct
 import com.materialkolor.ktx.toColor
 import com.materialkolor.ktx.toHct
 import com.materialkolor.temperature.TemperatureCache
+import dev.cluvex.strata.R
 import dev.cluvex.strata.core.bookmarks.Bookmark
 import dev.cluvex.strata.core.model.MotionStyle
 import dev.cluvex.strata.core.remote.RemoteConnection
@@ -142,6 +143,7 @@ fun StrataDrawerContent(
 ) {
     val reduced = LocalAppearance.current.motion == MotionStyle.REDUCED
     val active = !closed
+    val isRtl = LocalLayoutDirection.current == LayoutDirection.Rtl
     val reveal by animateFloatAsState(
         targetValue = if (active) 1f else 0f,
         animationSpec = if (reduced || !active) snap() else tween(180, easing = FastOutSlowInEasing),
@@ -154,7 +156,7 @@ fun StrataDrawerContent(
             .graphicsLayer {
                 alpha = reveal
                 val shift = (1f - reveal) * 8.dp.toPx()
-                translationX = if (layoutDirection == LayoutDirection.Rtl) shift else -shift
+                translationX = if (isRtl) shift else -shift
             }
             .padding(horizontal = 16.dp)
             .padding(top = 18.dp, bottom = 20.dp)
