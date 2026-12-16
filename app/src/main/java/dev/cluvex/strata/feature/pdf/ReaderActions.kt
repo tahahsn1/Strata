@@ -3,6 +3,7 @@ package dev.cluvex.strata.feature.pdf
 import android.content.Context
 import android.content.Intent
 import android.graphics.Bitmap
+import android.media.MediaScannerConnection
 import android.net.Uri
 import android.os.Bundle
 import android.os.CancellationSignal
@@ -38,15 +39,20 @@ object ReaderActions {
         return out
     }
 
-    fun savePng(source: ReaderSource, title: String, page: Int, bitmap: Bitmap): File =
-        saveImage(source, title, page, bitmap, asJpg = false)
+    fun savePng(source: ReaderSource, title: String, page: Int, bitmap: Bitmap): File {
+        val out = freeFile(outputDir(source), "${baseName(title)}-p${page + 1}.png")
+        FileOutputStream(out).use { bitmap.compress(Bitmap.CompressFormat.PNG, 100, it) }
+        return out
+    }
 
-    fun saveImage(source: ReaderSource, title: String, page: Int, bitmap: Bitmap, asJpg: Boolean): File {
+    fun saveImage(context: Context, source: ReaderSource, title: String, page: Int, bitmap: Bitmap, asJpg: Boolean): File {
         val ext = if (asJpg) "jpg" else "png"
+        val mime = if (asJpg) "image/jpeg" else "image/png"
         val format = if (asJpg) Bitmap.CompressFormat.JPEG else Bitmap.CompressFormat.PNG
         val quality = if (asJpg) 92 else 100
         val out = freeFile(outputDir(source), "${baseName(title)}-p${page + 1}.$ext")
         FileOutputStream(out).use { bitmap.compress(format, quality, it) }
+        MediaScannerConnection.scanFile(context.applicationContext, arrayOf(out.absolutePath), arrayOf(mime), null)
         return out
     }
 
