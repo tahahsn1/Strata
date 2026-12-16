@@ -854,4 +854,745 @@ private fun EntryGrid(
                     val thumbFile = s.thumbnails[entry.path]
                     val bitmap by produceState<Bitmap?>(null, thumbFile) {
                         value = thumbFile?.let { file ->
-                            withContext(Dispatchers.IO)
+                            withContext(Dispatchers.IO) { decodeScaledBitmap(file, 256) }
+                        }
+                    }
+
+                    Surface(
+                        color = if (selected) colors.primaryContainer else colors.surfaceContainerHigh,
+                        shape = RoundedCornerShape(16.dp),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(16.dp))
+                            .combinedClickable(
+                                onClick = { if (selecting) onToggle(entry) else onOpen(entry) },
+                                onLongClick = { onToggle(entry) },
+                            ),
+                    ) {
+                        Column(Modifier.padding(8.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+                            Box(
+                                Modifier
+                                    .fillMaxWidth()
+                                    .aspectRatio(1f)
+                                    .clip(RoundedCornerShape(12.dp))
+                                    .background(if (entry.isDirectory) colors.secondaryContainer else colors.surfaceVariant),
+                                contentAlignment = Alignment.Center,
+                            ) {
+                                if (bitmap != null) {
+                                    Image(
+                                        bitmap = bitmap!!.asImageBitmap(),
+                                        contentDescription = entry.name,
+                                        contentScale = ContentScale.Crop,
+                                        modifier = Modifier.fillMaxSize(),
+                                    )
+                                } else {
+                                    Icon(
+                                        imageVector = if (entry.isDirectory) Icons.Rounded.Folder else Icons.Rounded.InsertDriveFile,
+                                        contentDescription = null,
+                                        tint = if (entry.isDirectory) colors.onSecondaryContainer else colors.onSurfaceVariant,
+                                        modifier = Modifier.size(34.dp),
+                                    )
+                                }
+                                if (entry.encrypted) {
+                                    Box(
+                                        Modifier
+                                            .align(Alignment.BottomEnd)
+                                            .padding(4.dp)
+                                            .size(20.dp)
+                                            .clip(CircleShape)
+                                            .background(colors.surface.copy(alpha = 0.85f)),
+                                        contentAlignment = Alignment.Center,
+                                    ) {
+                                        Icon(Icons.Rounded.Lock, contentDescription = null, modifier = Modifier.size(12.dp), tint = colors.onSurface)
+                                    }
+                                }
+                                if (selected) {
+                                    Box(
+                                        Modifier
+                                            .align(Alignment.TopEnd)
+                                            .padding(4.dp)
+                                            .size(22.dp)
+                                            .clip(CircleShape)
+                                            .background(colors.primary),
+                                        contentAlignment = Alignment.Center,
+                                    ) {
+                                        Icon(Icons.Rounded.Check, contentDescription = null, modifier = Modifier.size(14.dp), tint = colors.onPrimary)
+                                    }
+                                }
+                            }
+                            Spacer(Modifier.height(6.dp))
+                            Text(
+                                entry.name,
+                                style = MaterialTheme.typography.labelMedium,
+                                maxLines = 2,
+                                overflow = TextOverflow.Ellipsis,
+                                color = if (selected) colors.onPrimaryContainer else colors.onSurface,
+                            )
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@OptIn(ExperimentalMaterial3Api::class, ExperimentalMaterial3ExpressiveApi::class)
+@Composable
+private fun ArchiveImageViewerDialog(
+    images: List<ArchiveEntry>,
+    initialIndex: Int,
+    materialize: suspend (ArchiveEntry) -> File,
+    onPageChanged: (ArchiveEntry) -> Unit,
+    onOpenWith: (ArchiveEntry) -> Unit,
+    onShare: (ArchiveEntry) -> Unit,
+    onProperties: (ArchiveEntry) -> Unit,
+    onDismiss: () -> Unit,
+) {
+    val safeInitial = initialIndex.coerceIn(0, (images.size - 1).coerceAtLeast(0))
+    val pagerState = rememberPagerState(initialPage = safeInitial, pageCount = { images.size })
+    val currentEntry = images.getOrNull(pagerState.currentPage)
+
+    LaunchedEffect(pagerState.currentPage) {
+        images.getOrNull(pagerState.currentPage)?.let(onPageChanged)
+    }
+
+    Dialog(
+        onDismissRequest = onDismiss,
+        properties = DialogProperties(usePlatformDefaultWidth = false),
+    ) {
+        Scaffold(
+            containerColor = Color.Black,
+            topBar = {
+                TopAppBar(
+                    colors = TopAppBarDefaults.topAppBarColors(
+                        containerColor = Color.Black.copy(alpha = 0.72f),
+                        titleContentColor = Color.White,
+                        navigationIconContentColor = Color.White,
+                        actionIconContentColor = Color.White,
+                    ),
+                    navigationIcon = {
+                        IconButton(onClick = onDismiss) {
+                            Icon(Icons.AutoMirrored.Rounded.ArrowBack, contentDescription = stringResource(R.string.common_back))
+                        }
+                    },
+                    title = {
+                        Column {
+                            Text(
+                                currentEntry?.name.orEmpty(),
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                                style = MaterialTheme.typography.titleMedium,
+                            )
+                            if (images.isNotEmpty()) {
+                                Text(
+                                    "${pagerState.currentPage + 1} / ${images.size}",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = Color.White.copy(alpha = 0.75f),
+                                )
+                            }
+                        }
+                    },
+                    actions = {
+                        if (currentEntry != null) {
+                            IconButton(onClick = { onOpenWith(currentEntry) }) {
+                                Icon(Icons.Rounded.OpenInNew, contentDescription = "Open with")
+                            }
+                            IconButton(onClick = { onShare(currentEntry) }) {
+                                Icon(Icons.Rounded.Share, contentDescription = "Share")
+                            }
+                            IconButton(onClick = { onProperties(currentEntry) }) {
+                                Icon(Icons.Rounded.Info, contentDescription = "Properties")
+                            }
+                        }
+                    },
+                )
+            },
+        ) { padding ->
+            HorizontalPager(
+                state = pagerState,
+                modifier = Modifier.fillMaxSize().padding(padding),
+            ) { page ->
+                val entry = images[page]
+                val loaded by produceState<Result<Bitmap>?>(null, entry.path) {
+                    value = runCatching {
+                        val file = materialize(entry)
+                        withContext(Dispatchers.IO) {
+                            decodeScaledBitmap(file, 2048) ?: error("Unable to decode image")
+                        }
+                    }
+                }
+                Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                    when {
+                        loaded == null -> LoadingIndicator()
+                        loaded!!.isSuccess -> {
+                            val bmp = loaded!!.getOrNull()
+                            if (bmp != null) {
+                                Image(
+                                    bitmap = bmp.asImageBitmap(),
+                                    contentDescription = entry.name,
+                                    contentScale = ContentScale.Fit,
+                                    modifier = Modifier.fillMaxSize(),
+                                )
+                            }
+                        }
+                        else -> Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                            Icon(Icons.Rounded.Image, contentDescription = null, tint = Color.White.copy(alpha = 0.6f), modifier = Modifier.size(48.dp))
+                            Text(
+                                loaded!!.exceptionOrNull()?.message ?: "Unable to load image",
+                                color = Color.White.copy(alpha = 0.8f),
+                                style = MaterialTheme.typography.bodySmall,
+                            )
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun SortDialog(
+    current: ArchiveSort,
+    onSelectField: (ArchiveSortField) -> Unit,
+    onToggleDirection: () -> Unit,
+    onFoldersFirst: (Boolean) -> Unit,
+    onDismiss: () -> Unit,
+) {
+    val fields = listOf(
+        ArchiveSortField.NAME to "Name",
+        ArchiveSortField.SIZE to "Size",
+        ArchiveSortField.DATE to "Date modified",
+        ArchiveSortField.TYPE to "Type",
+    )
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("Sort") },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                fields.forEach { (field, label) ->
+                    Row(
+                        Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(12.dp))
+                            .selectable(selected = current.field == field, role = Role.RadioButton, onClick = { onSelectField(field) })
+                            .padding(vertical = 4.dp, horizontal = 4.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        RadioButton(selected = current.field == field, onClick = null)
+                        Text(label, modifier = Modifier.padding(start = 8.dp).weight(1f))
+                        if (current.field == field) {
+                            Text(
+                                if (current.ascending) "A → Z" else "Z → A",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.primary,
+                            )
+                        }
+                    }
+                }
+                HorizontalDivider(Modifier.padding(vertical = 6.dp))
+                Row(
+                    Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp)).clickable(onClick = onToggleDirection).padding(horizontal = 4.dp, vertical = 6.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Text("Order", modifier = Modifier.weight(1f))
+                    Text(
+                        if (current.ascending) "Ascending" else "Descending",
+                        style = MaterialTheme.typography.labelMedium,
+                        color = MaterialTheme.colorScheme.primary,
+                    )
+                }
+                Row(
+                    Modifier.fillMaxWidth().padding(horizontal = 4.dp, vertical = 2.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Text("Folders first", modifier = Modifier.weight(1f))
+                    Switch(checked = current.foldersFirst, onCheckedChange = onFoldersFirst)
+                }
+            }
+        },
+        confirmButton = { TextButton(onClick = onDismiss) { Text(stringResource(R.string.common_ok)) } },
+    )
+}
+
+@Composable
+private fun SelectModeDialog(
+    hasSelection: Boolean,
+    onSelectAll: () -> Unit,
+    onInvert: () -> Unit,
+    onClear: () -> Unit,
+    onSelectByType: (ArchiveSelectionType) -> Unit,
+    onDismiss: () -> Unit,
+) {
+    val typeOptions = listOf(
+        ArchiveSelectionType.IMAGES to "Images",
+        ArchiveSelectionType.FOLDERS to "Folders",
+        ArchiveSelectionType.FILES to "Files",
+        ArchiveSelectionType.VIDEOS to "Videos",
+        ArchiveSelectionType.AUDIO to "Audio",
+        ArchiveSelectionType.DOCUMENTS to "Documents",
+    )
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("Select") },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                SelectRow("Select all", onSelectAll)
+                SelectRow("Invert selection", onInvert)
+                if (hasSelection) {
+                    SelectRow("Clear selection", onClear)
+                }
+                HorizontalDivider(Modifier.padding(vertical = 6.dp))
+                Text(
+                    "By type",
+                    style = MaterialTheme.typography.labelMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
+                )
+                typeOptions.forEach { (type, label) ->
+                    SelectRow(label) { onSelectByType(type) }
+                }
+            }
+        },
+        confirmButton = { TextButton(onClick = onDismiss) { Text(stringResource(R.string.common_cancel)) } },
+    )
+}
+
+@Composable
+private fun SelectRow(label: String, onClick: () -> Unit) {
+    Row(
+        Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(12.dp))
+            .clickable(onClick = onClick)
+            .padding(horizontal = 10.dp, vertical = 10.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Text(label, style = MaterialTheme.typography.bodyMedium)
+    }
+}
+
+@Composable
+private fun PropertiesDialog(
+    props: ArchiveProperties,
+    onDismiss: () -> Unit,
+) {
+    val context = LocalContext.current
+    val sizeText = Formatter.formatFileSize(context, props.size)
+    val compressedText = if (props.compressedSize >= 0L) {
+        val formatted = Formatter.formatFileSize(context, props.compressedSize)
+        val ratio = props.compressionRatioPercent
+        if (ratio != null) "$formatted ($ratio% saved)" else formatted
+    } else {
+        "—"
+    }
+    val dateText = if (props.time >= FIRST_REAL_TIME) {
+        val d = Date(props.time)
+        "${DateFormat.getMediumDateFormat(context).format(d)} ${DateFormat.getTimeFormat(context).format(d)}"
+    } else {
+        "—"
+    }
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("Properties") },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                PropertyLine("Name", props.name)
+                PropertyLine("Path", props.path.ifEmpty { "/" }, mono = true)
+                PropertyLine("Type", if (props.isDirectory) "Folder" else props.mimeType)
+                PropertyLine("Size", sizeText)
+                PropertyLine("Compressed", compressedText)
+                if (props.isDirectory || props.fileCount > 1) {
+                    PropertyLine("Contents", "${props.fileCount} files")
+                }
+                PropertyLine("Modified", dateText)
+                PropertyLine("Encryption", if (props.encrypted) "Encrypted" else "None")
+                PropertyLine("Method", if (props.stored) "Stored (uncompressed)" else "Compressed")
+            }
+        },
+        confirmButton = { TextButton(onClick = onDismiss) { Text(stringResource(R.string.common_ok)) } },
+    )
+}
+
+@Composable
+private fun PropertyLine(label: String, value: String, mono: Boolean = false) {
+    Column(verticalArrangement = Arrangement.spacedBy(1.dp)) {
+        Text(label, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        Text(
+            value,
+            style = if (mono) MaterialTheme.typography.bodySmall.copy(fontFamily = FontFamily.Monospace) else MaterialTheme.typography.bodyMedium,
+        )
+    }
+}
+
+@Composable
+private fun UpRow(onClick: () -> Unit) {
+    val colors = MaterialTheme.colorScheme
+    val parentLabel = stringResource(R.string.archive_parent_folder)
+    Row(
+        Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(14.dp))
+            .clickable(onClickLabel = parentLabel, onClick = onClick)
+            .padding(horizontal = 6.dp, vertical = 6.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Box(Modifier.size(40.dp).clip(RoundedCornerShape(12.dp)).background(colors.surfaceVariant), contentAlignment = Alignment.Center) {
+            Icon(Icons.Rounded.ArrowUpward, contentDescription = null, tint = colors.onSurfaceVariant)
+        }
+        Text("..", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold, modifier = Modifier.padding(start = 12.dp))
+    }
+}
+
+private const val FIRST_REAL_TIME = 378_691_200_000L
+
+private fun ArchiveEntry.toFileItem(localPath: String? = null) = FileItem(
+    name = name,
+    path = localPath ?: path,
+    isDirectory = isDirectory,
+    size = size.coerceAtLeast(0),
+    lastModified = if (time < FIRST_REAL_TIME) 0 else time,
+    isHidden = false,
+    canRead = true,
+    canWrite = false,
+)
+
+@Composable
+private fun ModifiedDialog(
+    modified: List<OpenedEntry>,
+    canUpdate: Boolean,
+    onUpdate: () -> Unit,
+    onDiscard: () -> Unit,
+    onIgnore: () -> Unit,
+    onLocate: (File) -> Unit,
+) {
+    if (!canUpdate) {
+        AlertDialog(
+            onDismissRequest = onIgnore,
+            title = { Text(stringResource(R.string.archive_cant_update_title)) },
+            text = { Text(stringResource(R.string.archive_cant_update_text)) },
+            confirmButton = { TextButton(onClick = onIgnore) { Text(stringResource(R.string.common_ok)) } },
+            dismissButton = { TextButton(onClick = { onLocate(modified.first().file) }) { Text(stringResource(R.string.archive_locate_file)) } },
+        )
+        return
+    }
+    AlertDialog(
+        onDismissRequest = { },
+        title = { Text(stringResource(R.string.archive_update_title)) },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                if (modified.size == 1) {
+                    Text(stringResource(R.string.archive_modified_one, modified.first().entry.substringAfterLast('/')))
+                } else {
+                    Text(stringResource(R.string.archive_modified_many))
+                    modified.forEach {
+                        Text(it.entry, style = MaterialTheme.typography.bodySmall, fontFamily = FontFamily.Monospace)
+                    }
+                }
+            }
+        },
+        confirmButton = { TextButton(onClick = onUpdate) { Text(stringResource(R.string.archive_update)) } },
+        dismissButton = { TextButton(onClick = onDiscard) { Text(stringResource(R.string.common_discard)) } },
+    )
+}
+
+@Composable
+private fun ExtractDialog(
+    archivePath: String,
+    count: Int,
+    otherPaneDir: String?,
+    onConfirm: (dest: String, inBackground: Boolean) -> Unit,
+    onDismiss: () -> Unit,
+) {
+    val parent = File(archivePath).parent ?: "/"
+    val separate = File(parent, ArchiveManager.extractionFolderName(File(archivePath).name)).path
+    val intoNew = stringResource(R.string.archive_into_new_folder)
+    val nextTo = stringResource(R.string.archive_next_to_archive)
+    val otherPane = stringResource(R.string.archive_other_pane_folder)
+    val options = buildList {
+        add(intoNew to separate)
+        add(nextTo to parent)
+        if (otherPaneDir != null && otherPaneDir != parent) add(otherPane to otherPaneDir)
+    }
+    var choice by remember { mutableStateOf(0) }
+    var dest by remember { mutableStateOf(options[0].second) }
+    var inBackground by remember { mutableStateOf(false) }
+    var showPicker by remember { mutableStateOf(false) }
+
+    if (showPicker) {
+        val initialDir = remember(dest) {
+            val f = File(dest.trim())
+            when {
+                f.isDirectory -> f
+                f.parentFile?.isDirectory == true -> f.parentFile!!
+                else -> Environment.getExternalStorageDirectory() ?: File("/")
+            }
+        }
+        FolderPickerDialog(
+            initialDir = initialDir,
+            onSelect = { selectedPath ->
+                dest = selectedPath
+                choice = options.indexOfFirst { it.second == selectedPath }
+                showPicker = false
+            },
+            onDismiss = { showPicker = false },
+        )
+    }
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text(if (count == 0) stringResource(R.string.archive_extract_all) else pluralStringResource(R.plurals.archive_extract_items, count, count)) },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                options.forEachIndexed { i, (label, target) ->
+                    Row(
+                        Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(12.dp))
+                            .selectable(selected = choice == i, role = Role.RadioButton, onClick = { choice = i; dest = target })
+                            .padding(vertical = 2.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        RadioButton(selected = choice == i, onClick = null)
+                        Text(label, modifier = Modifier.padding(start = 8.dp))
+                    }
+                }
+                OutlinedTextField(
+                    value = dest,
+                    onValueChange = {
+                        dest = it
+                        choice = options.indexOfFirst { opt -> opt.second == it }
+                    },
+                    label = { Text(stringResource(R.string.archive_extract_to)) },
+                    trailingIcon = {
+                        IconButton(onClick = { showPicker = true }) {
+                            Icon(Icons.Rounded.FolderOpen, contentDescription = stringResource(R.string.archive_extract_to))
+                        }
+                    },
+                    textStyle = MaterialTheme.typography.bodySmall.copy(fontFamily = FontFamily.Monospace, textDirection = TextDirection.Ltr),
+                    modifier = Modifier.fillMaxWidth().padding(top = 8.dp),
+                )
+                Row(
+                    Modifier
+                        .fillMaxWidth()
+                        .padding(top = 4.dp)
+                        .clip(RoundedCornerShape(12.dp))
+                        .clickable { inBackground = !inBackground }
+                        .padding(vertical = 4.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Checkbox(checked = inBackground, onCheckedChange = { inBackground = it })
+                    Spacer(Modifier.width(6.dp))
+                    Text("Extract in background", style = MaterialTheme.typography.bodyMedium)
+                }
+            }
+        },
+        confirmButton = {
+            TextButton(onClick = { onConfirm(dest.trim(), inBackground) }, enabled = dest.isNotBlank()) {
+                Text(stringResource(R.string.archive_extract))
+            }
+        },
+        dismissButton = { TextButton(onClick = onDismiss) { Text(stringResource(R.string.common_cancel)) } },
+    )
+}
+
+@OptIn(ExperimentalMaterial3ExpressiveApi::class)
+@Composable
+private fun FolderPickerDialog(
+    initialDir: File,
+    onSelect: (String) -> Unit,
+    onDismiss: () -> Unit,
+) {
+    val storageRoot = remember { Environment.getExternalStorageDirectory()?.absolutePath ?: "/storage/emulated/0" }
+    var currentDir by remember(initialDir) { mutableStateOf(initialDir) }
+    var refreshKey by remember { mutableIntStateOf(0) }
+    var showNewFolder by remember { mutableStateOf(false) }
+
+    val folders by produceState<List<File>?>(null, currentDir, refreshKey) {
+        value = withContext(Dispatchers.IO) {
+            currentDir.listFiles()
+                ?.filter { it.isDirectory && !it.isHidden }
+                ?.sortedBy { it.name.lowercase() }
+                ?: emptyList()
+        }
+    }
+    val parent = currentDir.parentFile
+    val canGoUp = remember(currentDir, storageRoot) {
+        parent != null && (currentDir.absolutePath != storageRoot || parent.listFiles() != null) && parent.canRead()
+    }
+    val colors = MaterialTheme.colorScheme
+    val listState = rememberLazyListState()
+    LaunchedEffect(currentDir) { listState.scrollToItem(0) }
+
+    if (showNewFolder) {
+        InputDialog(
+            title = "New folder",
+            label = "Folder name",
+            initial = "",
+            select = InputSelection.ALL,
+            onConfirm = { name ->
+                val clean = name.trim()
+                if (clean.isNotEmpty() && !clean.contains('/')) {
+                    val created = File(currentDir, clean)
+                    if (created.mkdirs() || created.isDirectory) {
+                        currentDir = created
+                        refreshKey++
+                    }
+                }
+                showNewFolder = false
+            },
+            onDismiss = { showNewFolder = false },
+        )
+    }
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = {
+            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                Text(stringResource(R.string.archive_extract_to), modifier = Modifier.weight(1f))
+                IconButton(onClick = { showNewFolder = true }) {
+                    Icon(Icons.Rounded.CreateNewFolder, contentDescription = "New folder")
+                }
+            }
+        },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Surface(
+                    color = colors.surfaceContainerHigh,
+                    shape = RoundedCornerShape(16.dp),
+                    modifier = Modifier.fillMaxWidth(),
+                ) {
+                    Column(Modifier.padding(horizontal = 12.dp, vertical = 8.dp)) {
+                        Text(
+                            currentDir.name.ifBlank { "/" },
+                            style = MaterialTheme.typography.titleSmall,
+                            fontWeight = FontWeight.SemiBold,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                        Text(
+                            currentDir.absolutePath,
+                            style = MaterialTheme.typography.labelSmall.copy(fontFamily = FontFamily.Monospace, textDirection = TextDirection.Ltr),
+                            color = colors.onSurfaceVariant,
+                            maxLines = 1,
+                            overflow = TextOverflow.StartEllipsis,
+                        )
+                    }
+                }
+                Box(Modifier.fillMaxWidth().heightIn(min = 180.dp, max = 320.dp)) {
+                    val items = folders
+                    if (items == null) {
+                        LoadingIndicator(Modifier.align(Alignment.Center))
+                    } else {
+                        LazyColumn(
+                            state = listState,
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalArrangement = Arrangement.spacedBy(2.dp),
+                        ) {
+                            if (canGoUp && parent != null) {
+                                item(key = "..") { UpRow { currentDir = parent } }
+                            }
+                            if (items.isEmpty()) {
+                                item(key = "empty") {
+                                    Text(
+                                        stringResource(R.string.archive_empty_folder),
+                                        style = MaterialTheme.typography.bodyMedium,
+                                        color = colors.onSurfaceVariant,
+                                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 24.dp),
+                                    )
+                                }
+                            }
+                            items(items, key = { it.absolutePath }) { dir ->
+                                Row(
+                                    Modifier
+                                        .fillMaxWidth()
+                                        .clip(RoundedCornerShape(14.dp))
+                                        .clickable { currentDir = dir }
+                                        .padding(horizontal = 6.dp, vertical = 6.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                ) {
+                                    Box(
+                                        Modifier
+                                            .size(40.dp)
+                                            .clip(RoundedCornerShape(12.dp))
+                                            .background(colors.secondaryContainer),
+                                        contentAlignment = Alignment.Center,
+                                    ) {
+                                        Icon(Icons.Rounded.Folder, contentDescription = null, tint = colors.onSecondaryContainer)
+                                    }
+                                    Text(
+                                        dir.name,
+                                        style = MaterialTheme.typography.titleMedium,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                        modifier = Modifier.padding(start = 12.dp),
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        },
+        confirmButton = {
+            TextButton(onClick = { onSelect(currentDir.absolutePath) }) {
+                Text(stringResource(R.string.common_ok))
+            }
+        },
+        dismissButton = {
+            TextButton(onClick = onDismiss) {
+                Text(stringResource(R.string.common_cancel))
+            }
+        },
+    )
+}
+
+private fun decodeScaledBitmap(file: File, maxDim: Int): Bitmap? {
+    val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+    BitmapFactory.decodeFile(file.path, bounds)
+    val w = bounds.outWidth
+    val h = bounds.outHeight
+    if (w <= 0 || h <= 0) return null
+    var sample = 1
+    while ((w / (sample * 2)) >= maxDim && (h / (sample * 2)) >= maxDim) {
+        sample *= 2
+    }
+    return BitmapFactory.decodeFile(
+        file.path,
+        BitmapFactory.Options().apply { inSampleSize = sample },
+    )
+}
+
+private fun fileProviderUri(context: Context, file: File): Uri {
+    val authorities = runCatching {
+        @Suppress("DEPRECATION")
+        val pkg = context.packageManager.getPackageInfo(
+            context.packageName,
+            PackageManager.GET_PROVIDERS,
+        )
+        pkg.providers
+            ?.filter { it.name.contains("FileProvider", ignoreCase = true) }
+            ?.mapNotNull { it.authority?.split(';')?.firstOrNull() }
+            .orEmpty()
+    }.getOrDefault(emptyList())
+
+    val candidates = (authorities + listOf(
+        "${context.packageName}.fileprovider",
+        "${context.packageName}.provider",
+    )).distinct()
+
+    for (auth in candidates) {
+        runCatching { return FileProvider.getUriForFile(context, auth, file) }
+    }
+    throw IllegalStateException("FileProvider not configured for ${file.name}")
+}
+
+private fun copyToDir(context: Context, uri: Uri, dir: File): File? = runCatching {
+    val name = context.contentResolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)?.use { c ->
+        if (c.moveToFirst()) c.getString(0) else null
+    } ?: uri.lastPathSegment?.substringAfterLast('/') ?: "file"
+    val safe = name.replace('/', '_')
+    val out = File(dir, safe)
+    context.contentResolver.openInputStream(uri)?.use { input -> out.outputStream().use { input.copyTo(it) } } ?: return null
+    out
+}.getOrNull()
