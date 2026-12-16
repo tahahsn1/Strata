@@ -18,6 +18,9 @@ import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
+import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.foundation.gestures.detectTransformGestures
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -32,6 +35,7 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
@@ -41,6 +45,7 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.pager.HorizontalPager
 import androidx.compose.foundation.pager.rememberPagerState
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -48,6 +53,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.rounded.ArrowUpward
 import androidx.compose.material.icons.rounded.Check
+import androidx.compose.material.icons.rounded.ChevronRight
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.CreateNewFolder
 import androidx.compose.material.icons.rounded.Delete
@@ -59,8 +65,10 @@ import androidx.compose.material.icons.rounded.Image
 import androidx.compose.material.icons.rounded.Info
 import androidx.compose.material.icons.rounded.InsertDriveFile
 import androidx.compose.material.icons.rounded.Lock
+import androidx.compose.material.icons.rounded.LockOpen
 import androidx.compose.material.icons.rounded.MoreVert
 import androidx.compose.material.icons.rounded.OpenInNew
+import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.SelectAll
 import androidx.compose.material.icons.rounded.Share
@@ -73,6 +81,7 @@ import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
+import androidx.compose.material3.FilterChip
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -93,6 +102,7 @@ import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
@@ -102,8 +112,11 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
@@ -145,6 +158,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.io.File
 import java.util.Date
+import java.util.Locale
 
 data class ArchiveActions(
     val onBack: () -> Unit,
@@ -329,7 +343,12 @@ fun ArchiveScreen(
                             Icon(Icons.Rounded.Close, contentDescription = stringResource(R.string.common_clear_selection))
                         }
                     },
-                    title = { Text(pluralStringResource(R.plurals.archive_selected, s.selected.size, s.selected.size)) },
+                    title = {
+                        Text(
+                            pluralStringResource(R.plurals.archive_selected, s.selected.size, s.selected.size),
+                            style = MaterialTheme.typography.titleLarge,
+                        )
+                    },
                     actions = {
                         IconButton(onClick = { dialog = ArchiveDialog.Extract(s.selected) }) {
                             Icon(Icons.Rounded.Unarchive, contentDescription = stringResource(R.string.archive_extract))
@@ -341,10 +360,14 @@ fun ArchiveScreen(
                             IconButton(onClick = { selectionMenu = true }) {
                                 Icon(Icons.Rounded.MoreVert, contentDescription = stringResource(R.string.archive_options))
                             }
-                            DropdownMenu(expanded = selectionMenu, onDismissRequest = { selectionMenu = false }) {
+                            DropdownMenu(
+                                expanded = selectionMenu,
+                                onDismissRequest = { selectionMenu = false },
+                                modifier = Modifier.widthIn(min = 216.dp),
+                            ) {
                                 if (singleSelected != null && !singleSelected.isDirectory) {
                                     DropdownMenuItem(
-                                        text = { Text("Open with") },
+                                        text = { Text("Open with", style = MaterialTheme.typography.bodyLarge) },
                                         leadingIcon = { Icon(Icons.Rounded.OpenInNew, contentDescription = null) },
                                         onClick = {
                                             selectionMenu = false
@@ -353,7 +376,7 @@ fun ArchiveScreen(
                                     )
                                 }
                                 DropdownMenuItem(
-                                    text = { Text("Properties") },
+                                    text = { Text("Properties", style = MaterialTheme.typography.bodyLarge) },
                                     leadingIcon = { Icon(Icons.Rounded.Info, contentDescription = null) },
                                     onClick = {
                                         selectionMenu = false
@@ -361,7 +384,7 @@ fun ArchiveScreen(
                                     },
                                 )
                                 DropdownMenuItem(
-                                    text = { Text("Select…") },
+                                    text = { Text("Select…", style = MaterialTheme.typography.bodyLarge) },
                                     leadingIcon = { Icon(Icons.Rounded.SelectAll, contentDescription = null) },
                                     onClick = {
                                         selectionMenu = false
@@ -372,7 +395,7 @@ fun ArchiveScreen(
                                     HorizontalDivider()
                                     if (singleSelected != null) {
                                         DropdownMenuItem(
-                                            text = { Text(stringResource(R.string.common_rename)) },
+                                            text = { Text(stringResource(R.string.common_rename), style = MaterialTheme.typography.bodyLarge) },
                                             leadingIcon = { Icon(Icons.Rounded.DriveFileRenameOutline, contentDescription = null) },
                                             onClick = {
                                                 selectionMenu = false
@@ -381,7 +404,13 @@ fun ArchiveScreen(
                                         )
                                     }
                                     DropdownMenuItem(
-                                        text = { Text(stringResource(R.string.common_delete), color = MaterialTheme.colorScheme.error) },
+                                        text = {
+                                            Text(
+                                                stringResource(R.string.common_delete),
+                                                color = MaterialTheme.colorScheme.error,
+                                                style = MaterialTheme.typography.bodyLarge,
+                                            )
+                                        },
                                         leadingIcon = { Icon(Icons.Rounded.Delete, contentDescription = null, tint = MaterialTheme.colorScheme.error) },
                                         onClick = {
                                             selectionMenu = false
@@ -402,7 +431,7 @@ fun ArchiveScreen(
                     },
                     title = {
                         Column {
-                            Text(isolated(s.name), maxLines = 1, overflow = TextOverflow.Ellipsis)
+                            Text(isolated(s.name), maxLines = 1, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.titleLarge)
                             val entriesText = pluralStringResource(R.plurals.archive_entries, s.totalEntries, s.totalEntries)
                             val readOnly = stringResource(R.string.archive_read_only)
                             Text(
@@ -435,31 +464,35 @@ fun ArchiveScreen(
                             IconButton(onClick = { menu = true }) {
                                 Icon(Icons.Rounded.MoreVert, contentDescription = stringResource(R.string.archive_options))
                             }
-                            DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
+                            DropdownMenu(
+                                expanded = menu,
+                                onDismissRequest = { menu = false },
+                                modifier = Modifier.widthIn(min = 216.dp),
+                            ) {
                                 DropdownMenuItem(
-                                    text = { Text("Sort") },
+                                    text = { Text("Sort", style = MaterialTheme.typography.bodyLarge) },
                                     leadingIcon = { Icon(Icons.Rounded.SwapVert, contentDescription = null) },
                                     onClick = { menu = false; dialog = ArchiveDialog.Sort },
                                 )
                                 DropdownMenuItem(
-                                    text = { Text("Select…") },
+                                    text = { Text("Select…", style = MaterialTheme.typography.bodyLarge) },
                                     leadingIcon = { Icon(Icons.Rounded.SelectAll, contentDescription = null) },
                                     onClick = { menu = false; dialog = ArchiveDialog.SelectMenu },
                                 )
                                 if (s.canUpdate) {
                                     DropdownMenuItem(
-                                        text = { Text(stringResource(R.string.archive_add_files)) },
+                                        text = { Text(stringResource(R.string.archive_add_files), style = MaterialTheme.typography.bodyLarge) },
                                         onClick = { menu = false; pick.launch(arrayOf("*/*")) },
                                     )
                                 }
                                 if (s.isApk) {
                                     DropdownMenuItem(
-                                        text = { Text(stringResource(R.string.common_sign_apk)) },
+                                        text = { Text(stringResource(R.string.common_sign_apk), style = MaterialTheme.typography.bodyLarge) },
                                         onClick = { menu = false; actions.onSignApk(s.path) },
                                     )
                                 }
                                 DropdownMenuItem(
-                                    text = { Text(stringResource(R.string.archive_show_in_files)) },
+                                    text = { Text(stringResource(R.string.archive_show_in_files), style = MaterialTheme.typography.bodyLarge) },
                                     onClick = { menu = false; actions.onLocate(File(s.path).parent ?: "/", s.path) },
                                 )
                             }
@@ -470,25 +503,44 @@ fun ArchiveScreen(
         },
     ) { padding ->
         Column(Modifier.fillMaxSize().padding(padding).padding(horizontal = 4.dp)) {
-            InnerPath(s.name, s.dir, s.isArchiveEncrypted, s.hasSessionPassword)
+            InnerPath(
+                name = s.name,
+                dir = s.dir,
+                encrypted = s.isArchiveEncrypted,
+                unlocked = s.hasSessionPassword,
+                onNavigateDir = vm::enter,
+                onLockClick = vm::onLockIconClick,
+            )
 
             if (searchVisible) {
-                OutlinedTextField(
-                    value = s.searchQuery,
-                    onValueChange = vm::setSearchQuery,
-                    placeholder = { Text("Filter files in this folder…") },
-                    singleLine = true,
-                    leadingIcon = { Icon(Icons.Rounded.Search, contentDescription = null) },
-                    trailingIcon = {
-                        if (s.searchQuery.isNotEmpty()) {
-                            IconButton(onClick = { vm.setSearchQuery("") }) {
-                                Icon(Icons.Rounded.Close, contentDescription = "Clear")
+                Column(Modifier.fillMaxWidth().padding(horizontal = 2.dp, vertical = 4.dp)) {
+                    OutlinedTextField(
+                        value = s.searchQuery,
+                        onValueChange = vm::setSearchQuery,
+                        placeholder = { Text(if (s.searchRecursive) "Search in subfolders…" else "Filter files in this folder…") },
+                        singleLine = true,
+                        leadingIcon = { Icon(Icons.Rounded.Search, contentDescription = null) },
+                        trailingIcon = {
+                            if (s.searchQuery.isNotEmpty()) {
+                                IconButton(onClick = { vm.setSearchQuery("") }) {
+                                    Icon(Icons.Rounded.Close, contentDescription = "Clear")
+                                }
                             }
-                        }
-                    },
-                    shape = RoundedCornerShape(16.dp),
-                    modifier = Modifier.fillMaxWidth().padding(horizontal = 2.dp, vertical = 4.dp),
-                )
+                        },
+                        shape = RoundedCornerShape(16.dp),
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                    Row(
+                        Modifier.fillMaxWidth().padding(top = 4.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        FilterChip(
+                            selected = s.searchRecursive,
+                            onClick = { vm.setSearchRecursive(!s.searchRecursive) },
+                            label = { Text("Include subfolders") },
+                        )
+                    }
+                }
             }
 
             if (bgTasks.isNotEmpty()) {
@@ -502,7 +554,7 @@ fun ArchiveScreen(
             when {
                 s.loading -> Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) { LoadingIndicator() }
                 s.error != null -> Box(Modifier.fillMaxSize().padding(24.dp), contentAlignment = Alignment.Center) {
-                    Text(s.error ?: "", color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodyMedium)
+                    Text(s.error ?: "", color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodyLarge)
                 }
                 s.viewMode == ArchiveViewMode.GRID -> EntryGrid(
                     s = s,
@@ -675,7 +727,12 @@ private fun InnerPath(
     dir: String,
     encrypted: Boolean,
     unlocked: Boolean,
+    onNavigateDir: (String) -> Unit,
+    onLockClick: () -> Unit,
 ) {
+    val segments = remember(dir) {
+        if (dir.isEmpty()) emptyList() else dir.split('/').filter { it.isNotEmpty() }
+    }
     Surface(
         color = MaterialTheme.colorScheme.surfaceContainerHigh,
         shape = RoundedCornerShape(16.dp),
@@ -688,26 +745,63 @@ private fun InnerPath(
             Column(Modifier.weight(1f)) {
                 Text(
                     if (dir.isEmpty()) name else dir.substringAfterLast('/'),
-                    style = MaterialTheme.typography.titleSmall,
+                    style = MaterialTheme.typography.titleMedium,
                     fontWeight = FontWeight.SemiBold,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
                 )
-                Text(
-                    "$name/" + dir,
-                    style = MaterialTheme.typography.labelSmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    maxLines = 1,
-                    overflow = TextOverflow.StartEllipsis,
-                )
+                Row(
+                    Modifier
+                        .fillMaxWidth()
+                        .horizontalScroll(rememberScrollState()),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Text(
+                        isolated(name),
+                        style = MaterialTheme.typography.labelMedium,
+                        color = if (segments.isEmpty()) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.primary,
+                        fontWeight = if (segments.isEmpty()) FontWeight.SemiBold else FontWeight.Normal,
+                        maxLines = 1,
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(6.dp))
+                            .clickable { onNavigateDir("") }
+                            .padding(vertical = 2.dp),
+                    )
+                    segments.forEachIndexed { index, part ->
+                        val targetPath = segments.subList(0, index + 1).joinToString("/")
+                        val isLast = index == segments.lastIndex
+                        Icon(
+                            Icons.Rounded.ChevronRight,
+                            contentDescription = null,
+                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.size(16.dp),
+                        )
+                        Text(
+                            isolated(part),
+                            style = MaterialTheme.typography.labelMedium,
+                            color = if (isLast) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.primary,
+                            fontWeight = if (isLast) FontWeight.SemiBold else FontWeight.Normal,
+                            maxLines = 1,
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(6.dp))
+                                .clickable { onNavigateDir(targetPath) }
+                                .padding(vertical = 2.dp),
+                        )
+                    }
+                }
             }
             if (encrypted) {
-                Icon(
-                    Icons.Rounded.Lock,
-                    contentDescription = null,
-                    tint = if (unlocked) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
-                    modifier = Modifier.padding(start = 8.dp).size(18.dp),
-                )
+                IconButton(
+                    onClick = onLockClick,
+                    modifier = Modifier.padding(start = 4.dp).size(36.dp),
+                ) {
+                    Icon(
+                        imageVector = if (unlocked) Icons.Rounded.LockOpen else Icons.Rounded.Lock,
+                        contentDescription = if (unlocked) "Unlocked archive" else "Locked archive",
+                        tint = if (unlocked) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.size(20.dp),
+                    )
+                }
             }
         }
     }
@@ -852,6 +946,7 @@ private fun EntryGrid(
                 gridItems(s.entries, key = { it.path }) { entry ->
                     val selected = entry.path in s.selected
                     val thumbFile = s.thumbnails[entry.path]
+                    val isVideo = !entry.isDirectory && isVideoEntryName(entry.name)
                     val bitmap by produceState<Bitmap?>(null, thumbFile) {
                         value = thumbFile?.let { file ->
                             withContext(Dispatchers.IO) { decodeScaledBitmap(file, 256) }
@@ -893,6 +988,23 @@ private fun EntryGrid(
                                         modifier = Modifier.size(34.dp),
                                     )
                                 }
+                                if (isVideo) {
+                                    Box(
+                                        Modifier
+                                            .align(Alignment.Center)
+                                            .size(34.dp)
+                                            .clip(CircleShape)
+                                            .background(Color.Black.copy(alpha = 0.58f)),
+                                        contentAlignment = Alignment.Center,
+                                    ) {
+                                        Icon(
+                                            Icons.Rounded.PlayArrow,
+                                            contentDescription = "Video",
+                                            tint = Color.White,
+                                            modifier = Modifier.size(20.dp),
+                                        )
+                                    }
+                                }
                                 if (entry.encrypted) {
                                     Box(
                                         Modifier
@@ -923,7 +1035,7 @@ private fun EntryGrid(
                             Spacer(Modifier.height(6.dp))
                             Text(
                                 entry.name,
-                                style = MaterialTheme.typography.labelMedium,
+                                style = MaterialTheme.typography.bodySmall,
                                 maxLines = 2,
                                 overflow = TextOverflow.Ellipsis,
                                 color = if (selected) colors.onPrimaryContainer else colors.onSurface,
@@ -951,8 +1063,10 @@ private fun ArchiveImageViewerDialog(
     val safeInitial = initialIndex.coerceIn(0, (images.size - 1).coerceAtLeast(0))
     val pagerState = rememberPagerState(initialPage = safeInitial, pageCount = { images.size })
     val currentEntry = images.getOrNull(pagerState.currentPage)
+    var currentZoomed by remember { mutableStateOf(false) }
 
     LaunchedEffect(pagerState.currentPage) {
+        currentZoomed = false
         images.getOrNull(pagerState.currentPage)?.let(onPageChanged)
     }
 
@@ -1010,9 +1124,19 @@ private fun ArchiveImageViewerDialog(
         ) { padding ->
             HorizontalPager(
                 state = pagerState,
+                userScrollEnabled = !currentZoomed,
                 modifier = Modifier.fillMaxSize().padding(padding),
             ) { page ->
                 val entry = images[page]
+                var scale by remember(entry.path) { mutableFloatStateOf(1f) }
+                var offset by remember(entry.path) { mutableStateOf(Offset.Zero) }
+
+                LaunchedEffect(scale, pagerState.currentPage) {
+                    if (pagerState.currentPage == page) {
+                        currentZoomed = scale > 1.01f
+                    }
+                }
+
                 val loaded by produceState<Result<Bitmap>?>(null, entry.path) {
                     value = runCatching {
                         val file = materialize(entry)
@@ -1021,7 +1145,40 @@ private fun ArchiveImageViewerDialog(
                         }
                     }
                 }
-                Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                Box(
+                    Modifier
+                        .fillMaxSize()
+                        .pointerInput(entry.path) {
+                            detectTapGestures(
+                                onDoubleTap = {
+                                    if (scale > 1.01f) {
+                                        scale = 1f
+                                        offset = Offset.Zero
+                                    } else {
+                                        scale = 2.5f
+                                    }
+                                },
+                            )
+                        }
+                        .pointerInput(entry.path) {
+                            detectTransformGestures { _, pan, zoom, _ ->
+                                val nextScale = (scale * zoom).coerceIn(1f, 4f)
+                                if (nextScale <= 1.01f) {
+                                    scale = 1f
+                                    offset = Offset.Zero
+                                } else {
+                                    val maxX = (size.width * (nextScale - 1f)) / 2f
+                                    val maxY = (size.height * (nextScale - 1f)) / 2f
+                                    scale = nextScale
+                                    offset = Offset(
+                                        x = (offset.x + pan.x).coerceIn(-maxX, maxX),
+                                        y = (offset.y + pan.y).coerceIn(-maxY, maxY),
+                                    )
+                                }
+                            }
+                        },
+                    contentAlignment = Alignment.Center,
+                ) {
                     when {
                         loaded == null -> LoadingIndicator()
                         loaded!!.isSuccess -> {
@@ -1031,7 +1188,14 @@ private fun ArchiveImageViewerDialog(
                                     bitmap = bmp.asImageBitmap(),
                                     contentDescription = entry.name,
                                     contentScale = ContentScale.Fit,
-                                    modifier = Modifier.fillMaxSize(),
+                                    modifier = Modifier
+                                        .fillMaxSize()
+                                        .graphicsLayer {
+                                            scaleX = scale
+                                            scaleY = scale
+                                            translationX = offset.x
+                                            translationY = offset.y
+                                        },
                                 )
                             }
                         }
@@ -1040,7 +1204,7 @@ private fun ArchiveImageViewerDialog(
                             Text(
                                 loaded!!.exceptionOrNull()?.message ?: "Unable to load image",
                                 color = Color.White.copy(alpha = 0.8f),
-                                style = MaterialTheme.typography.bodySmall,
+                                style = MaterialTheme.typography.bodyMedium,
                             )
                         }
                     }
@@ -1066,7 +1230,7 @@ private fun SortDialog(
     )
     AlertDialog(
         onDismissRequest = onDismiss,
-        title = { Text("Sort") },
+        title = { Text("Sort", style = MaterialTheme.typography.titleLarge) },
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
                 fields.forEach { (field, label) ->
@@ -1075,15 +1239,15 @@ private fun SortDialog(
                             .fillMaxWidth()
                             .clip(RoundedCornerShape(12.dp))
                             .selectable(selected = current.field == field, role = Role.RadioButton, onClick = { onSelectField(field) })
-                            .padding(vertical = 4.dp, horizontal = 4.dp),
+                            .padding(vertical = 8.dp, horizontal = 6.dp),
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
                         RadioButton(selected = current.field == field, onClick = null)
-                        Text(label, modifier = Modifier.padding(start = 8.dp).weight(1f))
+                        Text(label, style = MaterialTheme.typography.bodyLarge, modifier = Modifier.padding(start = 8.dp).weight(1f))
                         if (current.field == field) {
                             Text(
                                 if (current.ascending) "A → Z" else "Z → A",
-                                style = MaterialTheme.typography.labelSmall,
+                                style = MaterialTheme.typography.labelMedium,
                                 color = MaterialTheme.colorScheme.primary,
                             )
                         }
@@ -1091,26 +1255,26 @@ private fun SortDialog(
                 }
                 HorizontalDivider(Modifier.padding(vertical = 6.dp))
                 Row(
-                    Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp)).clickable(onClick = onToggleDirection).padding(horizontal = 4.dp, vertical = 6.dp),
+                    Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp)).clickable(onClick = onToggleDirection).padding(horizontal = 6.dp, vertical = 10.dp),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
-                    Text("Order", modifier = Modifier.weight(1f))
+                    Text("Order", style = MaterialTheme.typography.bodyLarge, modifier = Modifier.weight(1f))
                     Text(
                         if (current.ascending) "Ascending" else "Descending",
-                        style = MaterialTheme.typography.labelMedium,
+                        style = MaterialTheme.typography.labelLarge,
                         color = MaterialTheme.colorScheme.primary,
                     )
                 }
                 Row(
-                    Modifier.fillMaxWidth().padding(horizontal = 4.dp, vertical = 2.dp),
+                    Modifier.fillMaxWidth().padding(horizontal = 6.dp, vertical = 4.dp),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
-                    Text("Folders first", modifier = Modifier.weight(1f))
+                    Text("Folders first", style = MaterialTheme.typography.bodyLarge, modifier = Modifier.weight(1f))
                     Switch(checked = current.foldersFirst, onCheckedChange = onFoldersFirst)
                 }
             }
         },
-        confirmButton = { TextButton(onClick = onDismiss) { Text(stringResource(R.string.common_ok)) } },
+        confirmButton = { TextButton(onClick = onDismiss) { Text(stringResource(R.string.common_ok), style = MaterialTheme.typography.labelLarge) } },
     )
 }
 
@@ -1133,7 +1297,7 @@ private fun SelectModeDialog(
     )
     AlertDialog(
         onDismissRequest = onDismiss,
-        title = { Text("Select") },
+        title = { Text("Select", style = MaterialTheme.typography.titleLarge) },
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
                 SelectRow("Select all", onSelectAll)
@@ -1144,16 +1308,16 @@ private fun SelectModeDialog(
                 HorizontalDivider(Modifier.padding(vertical = 6.dp))
                 Text(
                     "By type",
-                    style = MaterialTheme.typography.labelMedium,
+                    style = MaterialTheme.typography.labelLarge,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
+                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
                 )
                 typeOptions.forEach { (type, label) ->
                     SelectRow(label) { onSelectByType(type) }
                 }
             }
         },
-        confirmButton = { TextButton(onClick = onDismiss) { Text(stringResource(R.string.common_cancel)) } },
+        confirmButton = { TextButton(onClick = onDismiss) { Text(stringResource(R.string.common_cancel), style = MaterialTheme.typography.labelLarge) } },
     )
 }
 
@@ -1164,10 +1328,10 @@ private fun SelectRow(label: String, onClick: () -> Unit) {
             .fillMaxWidth()
             .clip(RoundedCornerShape(12.dp))
             .clickable(onClick = onClick)
-            .padding(horizontal = 10.dp, vertical = 10.dp),
+            .padding(horizontal = 12.dp, vertical = 12.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        Text(label, style = MaterialTheme.typography.bodyMedium)
+        Text(label, style = MaterialTheme.typography.bodyLarge)
     }
 }
 
@@ -1194,7 +1358,7 @@ private fun PropertiesDialog(
 
     AlertDialog(
         onDismissRequest = onDismiss,
-        title = { Text("Properties") },
+        title = { Text("Properties", style = MaterialTheme.typography.titleLarge) },
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 PropertyLine("Name", props.name)
@@ -1210,17 +1374,17 @@ private fun PropertiesDialog(
                 PropertyLine("Method", if (props.stored) "Stored (uncompressed)" else "Compressed")
             }
         },
-        confirmButton = { TextButton(onClick = onDismiss) { Text(stringResource(R.string.common_ok)) } },
+        confirmButton = { TextButton(onClick = onDismiss) { Text(stringResource(R.string.common_ok), style = MaterialTheme.typography.labelLarge) } },
     )
 }
 
 @Composable
 private fun PropertyLine(label: String, value: String, mono: Boolean = false) {
     Column(verticalArrangement = Arrangement.spacedBy(1.dp)) {
-        Text(label, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        Text(label, style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
         Text(
             value,
-            style = if (mono) MaterialTheme.typography.bodySmall.copy(fontFamily = FontFamily.Monospace) else MaterialTheme.typography.bodyMedium,
+            style = if (mono) MaterialTheme.typography.bodyMedium.copy(fontFamily = FontFamily.Monospace) else MaterialTheme.typography.bodyLarge,
         )
     }
 }
@@ -1245,6 +1409,11 @@ private fun UpRow(onClick: () -> Unit) {
 }
 
 private const val FIRST_REAL_TIME = 378_691_200_000L
+
+private val videoExtensions = setOf("mp4", "mkv", "webm", "avi", "mov", "3gp", "m4v")
+
+private fun isVideoEntryName(name: String): Boolean =
+    name.substringAfterLast('.', "").lowercase(Locale.ROOT) in videoExtensions
 
 private fun ArchiveEntry.toFileItem(localPath: String? = null) = FileItem(
     name = name,
@@ -1354,7 +1523,7 @@ private fun ExtractDialog(
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
                         RadioButton(selected = choice == i, onClick = null)
-                        Text(label, modifier = Modifier.padding(start = 8.dp))
+                        Text(label, style = MaterialTheme.typography.bodyLarge, modifier = Modifier.padding(start = 8.dp))
                     }
                 }
                 OutlinedTextField(
@@ -1383,7 +1552,7 @@ private fun ExtractDialog(
                 ) {
                     Checkbox(checked = inBackground, onCheckedChange = { inBackground = it })
                     Spacer(Modifier.width(6.dp))
-                    Text("Extract in background", style = MaterialTheme.typography.bodyMedium)
+                    Text("Extract in background", style = MaterialTheme.typography.bodyLarge)
                 }
             }
         },
