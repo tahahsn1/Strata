@@ -26,11 +26,11 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.GridItemSpan
@@ -62,24 +62,23 @@ import androidx.compose.runtime.setValue
 import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.PointerId
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.boundsInRoot
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
-import androidx.compose.ui.draw.clip
-import androidx.compose.ui.draw.clipToBounds
-import androidx.compose.ui.input.pointer.PointerEventPass
-import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
@@ -88,7 +87,10 @@ import dev.cluvex.strata.core.fs.DropKind
 import dev.cluvex.strata.core.fs.DropRules
 import dev.cluvex.strata.core.model.FileItem
 import dev.cluvex.strata.core.model.ViewMode
+import dev.cluvex.strata.core.remote.RemoteUri
+import dev.cluvex.strata.feature.explorer.NavDirection
 import dev.cluvex.strata.feature.explorer.Pane
+import dev.cluvex.strata.feature.explorer.PaneState
 import dev.cluvex.strata.feature.explorer.dnd.DragSession
 import dev.cluvex.strata.feature.explorer.dnd.DropHalo
 import dev.cluvex.strata.feature.explorer.dnd.DropLook
@@ -100,15 +102,12 @@ import dev.cluvex.strata.feature.explorer.dnd.dropHaloBehind
 import dev.cluvex.strata.feature.explorer.dnd.dropSpot
 import dev.cluvex.strata.feature.explorer.dnd.rememberDropAnimation
 import dev.cluvex.strata.ui.LocalSettings
-import dev.cluvex.strata.core.remote.RemoteUri
-import dev.cluvex.strata.feature.explorer.NavDirection
-import dev.cluvex.strata.feature.explorer.PaneState
-import java.io.File
 import dev.cluvex.strata.ui.expressive.Art
 import dev.cluvex.strata.ui.expressive.ArtTone
 import dev.cluvex.strata.ui.expressive.ExpressiveEmptyState
 import dev.cluvex.strata.ui.expressive.HeroShapes
 import kotlinx.coroutines.delay
+import java.io.File
 
 private data class FolderPage(
     val path: String,
@@ -139,6 +138,7 @@ fun PaneColumn(
     modifier: Modifier = Modifier,
     displayPath: String? = null,
     pane: Pane = Pane.LEFT,
+    showFolderSize: Boolean = false,
 ) {
     val motion = MaterialTheme.motionScheme
     val activate by rememberUpdatedState(onActivate)
@@ -223,6 +223,7 @@ fun PaneColumn(
                 onItemMenu = onItemMenu,
                 pane = pane,
                 drag = drag,
+                showFolderSize = showFolderSize,
             )
         }
     }
@@ -266,9 +267,10 @@ private fun FolderList(
     onItemMenu: (FileItem) -> Unit,
     pane: Pane,
     drag: FileDragState?,
+    showFolderSize: Boolean,
 ) {
     if (LocalSettings.current.list.viewMode == ViewMode.GRID) {
-        FolderGrid(folder, selected, scrollMemory, refreshing, onRefresh, onUp, onOpen, onToggleSelect, onItemMenu, pane, drag)
+        FolderGrid(folder, selected, scrollMemory, refreshing, onRefresh, onUp, onOpen, onToggleSelect, onItemMenu, pane, drag, showFolderSize)
         return
     }
     val motion = MaterialTheme.motionScheme
@@ -350,6 +352,7 @@ private fun FolderList(
                 flashKey = if (item.path in flash.paths) flash.seq else 0,
                 flashPulses = flash.pulses,
                 showThumbnail = !folder.viaRoot && !RemoteUri.isRemote(folder.path),
+                showFolderSize = showFolderSize,
                 onClick = { if (selecting) onToggleSelect(item) else onOpen(item) },
                 onLongClick = { onItemMenu(item) },
                 onIconClick = { onToggleSelect(item) },
@@ -380,6 +383,7 @@ private fun FolderGrid(
     onItemMenu: (FileItem) -> Unit,
     pane: Pane,
     drag: FileDragState?,
+    showFolderSize: Boolean,
 ) {
     val motion = MaterialTheme.motionScheme
     val hasParent = folder.path != "/"
@@ -451,6 +455,7 @@ private fun FolderGrid(
                     flashKey = if (item.path in flash.paths) flash.seq else 0,
                     flashPulses = flash.pulses,
                     showThumbnail = !folder.viaRoot && !RemoteUri.isRemote(folder.path),
+                    showFolderSize = showFolderSize,
                     onClick = { if (selecting) onToggleSelect(item) else onOpen(item) },
                     onLongClick = { onItemMenu(item) },
                     onIconClick = { onToggleSelect(item) },
