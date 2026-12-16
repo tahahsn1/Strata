@@ -1,7 +1,5 @@
 package dev.cluvex.strata.feature.explorer.components
 
-import android.os.RemoteUri
-import dev.cluvex.strata.ui.isolated
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.Animatable
@@ -69,6 +67,7 @@ import dev.cluvex.strata.R
 import dev.cluvex.strata.core.media.ApkIcon
 import dev.cluvex.strata.core.model.FileItem
 import dev.cluvex.strata.core.model.ListPrefs
+import dev.cluvex.strata.core.remote.RemoteUri
 import dev.cluvex.strata.core.util.FileKind
 import dev.cluvex.strata.core.util.FileKinds
 import dev.cluvex.strata.core.util.Formatters
@@ -79,6 +78,7 @@ import dev.cluvex.strata.feature.explorer.dnd.fileGestures
 import dev.cluvex.strata.feature.explorer.dnd.rememberDropAnimation
 import dev.cluvex.strata.ui.LocalSettings
 import dev.cluvex.strata.ui.LocalUiDensity
+import dev.cluvex.strata.ui.isolated
 import dev.cluvex.strata.ui.theme.KindPalette
 import dev.cluvex.strata.ui.theme.toShape
 import kotlinx.coroutines.Dispatchers
