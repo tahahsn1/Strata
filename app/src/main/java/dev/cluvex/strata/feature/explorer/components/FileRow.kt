@@ -1,5 +1,6 @@
 package dev.cluvex.strata.feature.explorer.components
 
+import android.os.RemoteUri
 import dev.cluvex.strata.ui.isolated
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.animateColorAsState
@@ -39,6 +40,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -79,7 +81,11 @@ import dev.cluvex.strata.ui.LocalSettings
 import dev.cluvex.strata.ui.LocalUiDensity
 import dev.cluvex.strata.ui.theme.KindPalette
 import dev.cluvex.strata.ui.theme.toShape
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 import okio.Path.Companion.toPath
+import java.io.File
+import java.util.concurrent.ConcurrentHashMap
 
 @OptIn(ExperimentalFoundationApi::class, ExperimentalMaterial3ExpressiveApi::class)
 @Composable
@@ -92,6 +98,7 @@ fun FileRow(
     onLongClick: () -> Unit,
     onIconClick: () -> Unit,
     modifier: Modifier = Modifier,
+    showFolderSize: Boolean = false,
     flashPulses: Int = FLASH_PULSES,
     drop: DropLook = DropLook.NONE,
     onDragStart: ((Offset, PointerId) -> Boolean)? = null,
@@ -151,7 +158,7 @@ fun FileRow(
                 overflow = TextOverflow.Ellipsis,
             )
             val date = if (list.showDate) Formatters.listDate(item.lastModified, list.dateStyle, list.use24Hour) else null
-            val info = trailingInfo(item, list)
+            val info = trailingInfo(item, list, showFolderSize)
             if (date != null || info != null) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Text(
@@ -191,6 +198,7 @@ fun FileTile(
     onLongClick: () -> Unit,
     onIconClick: () -> Unit,
     modifier: Modifier = Modifier,
+    showFolderSize: Boolean = false,
     flashPulses: Int = FLASH_PULSES,
     drop: DropLook = DropLook.NONE,
     onDragStart: ((Offset, PointerId) -> Boolean)? = null,
@@ -279,7 +287,7 @@ fun FileTile(
             textAlign = TextAlign.Center,
             modifier = Modifier.padding(top = 6.dp),
         )
-        val info = trailingInfo(item, list) ?: if (list.showDate) Formatters.listDate(item.lastModified, list.dateStyle, list.use24Hour) else null
+        val info = trailingInfo(item, list, showFolderSize) ?: if (list.showDate) Formatters.listDate(item.lastModified, list.dateStyle, list.use24Hour) else null
         if (info != null) {
             Text(info, style = MaterialTheme.typography.labelSmall, color = colors.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
         }
@@ -310,10 +318,47 @@ private const val FLASH_FADE_MS = 520
 
 fun flashDurationMs(pulses: Int): Long = (pulses * (FLASH_IN_MS + FLASH_OUT_MS) + FLASH_FADE_MS).toLong()
 
+private val folderSizeCache = ConcurrentHashMap<String, Long>()
+
+private fun computeDirectoryBytes(dir: File): Long {
+    if (!dir.exists() || !dir.isDirectory) return 0L
+    var total = 0L
+    val stack = ArrayDeque<File>()
+    stack.addLast(dir)
+    while (stack.isNotEmpty()) {
+        val current = stack.removeLast()
+        val children = current.listFiles() ?: continue
+        for (child in children) {
+            if (child.isDirectory) {
+                stack.addLast(child)
+            } else if (child.isFile) {
+                total += child.length()
+            }
+        }
+    }
+    return total
+}
+
 @Composable
-private fun trailingInfo(item: FileItem, list: ListPrefs): String? = when {
+private fun trailingInfo(item: FileItem, list: ListPrefs, showFolderSize: Boolean): String? = when {
     item.isSymlink -> stringResource(R.string.explorer_link)
-    item.isDirectory -> null
+    item.isDirectory -> {
+        if (!showFolderSize || RemoteUri.isRemote(item.path)) {
+            null
+        } else {
+            val cacheKey = "${item.path}:${item.lastModified}"
+            val size by produceState<Long?>(
+                initialValue = folderSizeCache[cacheKey],
+                key1 = cacheKey,
+                key2 = showFolderSize,
+            ) {
+                value = folderSizeCache[cacheKey] ?: withContext(Dispatchers.IO) {
+                    computeDirectoryBytes(File(item.path)).also { folderSizeCache[cacheKey] = it }
+                }
+            }
+            size?.let { Formatters.size(it, list.sizeUnits) }
+        }
+    }
     !list.showSize -> null
     else -> Formatters.size(item.size, list.sizeUnits)
 }
