@@ -1,46 +1,82 @@
 package dev.cluvex.strata.feature.archive
 
+import android.content.Context
+import android.content.Intent
+import android.content.pm.PackageManager
+import android.graphics.Bitmap
+import android.graphics.BitmapFactory
 import android.net.Uri
 import android.os.Environment
 import android.provider.OpenableColumns
+import android.text.format.DateFormat
+import android.text.format.Formatter
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.ExperimentalFoundationApi
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.grid.GridCells
+import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
+import androidx.compose.foundation.lazy.grid.items as gridItems
+import androidx.compose.foundation.lazy.grid.rememberLazyGridState
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.pager.HorizontalPager
+import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.foundation.selection.selectable
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.rounded.ArrowUpward
+import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.Close
+import androidx.compose.material.icons.rounded.CreateNewFolder
 import androidx.compose.material.icons.rounded.Delete
 import androidx.compose.material.icons.rounded.DriveFileRenameOutline
 import androidx.compose.material.icons.rounded.Folder
 import androidx.compose.material.icons.rounded.FolderOpen
+import androidx.compose.material.icons.rounded.GridView
+import androidx.compose.material.icons.rounded.Image
+import androidx.compose.material.icons.rounded.Info
+import androidx.compose.material.icons.rounded.InsertDriveFile
+import androidx.compose.material.icons.rounded.Lock
 import androidx.compose.material.icons.rounded.MoreVert
+import androidx.compose.material.icons.rounded.OpenInNew
+import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.SelectAll
+import androidx.compose.material.icons.rounded.Share
+import androidx.compose.material.icons.rounded.SwapVert
 import androidx.compose.material.icons.rounded.Unarchive
+import androidx.compose.material.icons.rounded.ViewList
 import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Checkbox
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.LoadingIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
@@ -49,12 +85,15 @@ import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Surface
+import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
+import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
@@ -63,6 +102,9 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.pluralStringResource
@@ -73,13 +115,20 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextDirection
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.window.Dialog
+import androidx.compose.ui.window.DialogProperties
+import androidx.core.content.FileProvider
 import androidx.lifecycle.compose.LifecycleResumeEffect
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import dev.cluvex.strata.R
+import dev.cluvex.strata.core.archive.ArchiveBackgroundManager
+import dev.cluvex.strata.core.archive.ArchiveBackgroundTask
 import dev.cluvex.strata.core.archive.ArchiveEntry
 import dev.cluvex.strata.core.archive.ArchiveManager
+import dev.cluvex.strata.core.archive.ArchiveTaskStatus
 import dev.cluvex.strata.core.archive.PasswordRequiredException
+import dev.cluvex.strata.core.archive.WrongPasswordException
 import dev.cluvex.strata.core.i18n.tr
 import dev.cluvex.strata.core.model.FileItem
 import dev.cluvex.strata.core.res.ArscDocument
@@ -95,6 +144,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.io.File
+import java.util.Date
 
 data class ArchiveActions(
     val onBack: () -> Unit,
@@ -109,7 +159,10 @@ private sealed interface ArchiveDialog {
     data class Extract(val paths: Set<String>) : ArchiveDialog
     data class Rename(val entry: ArchiveEntry) : ArchiveDialog
     data class Delete(val paths: Set<String>) : ArchiveDialog
-    data object Password : ArchiveDialog
+    data object Sort : ArchiveDialog
+    data object SelectMenu : ArchiveDialog
+    data class AddEncryptionChoice(val files: List<File>) : ArchiveDialog
+    data class ImageViewer(val images: List<ArchiveEntry>, val initialIndex: Int) : ArchiveDialog
     data object LeaveApk : ArchiveDialog
 }
 
@@ -127,39 +180,22 @@ fun ArchiveScreen(
         onPauseOrDispose { }
     }
     val s by vm.state.collectAsStateWithLifecycle()
+    val bgTasks by vm.backgroundTasks.collectAsStateWithLifecycle()
     val snackbar = remember { SnackbarHostState() }
     val scope = rememberCoroutineScope()
     val context = LocalContext.current
     var dialog by remember { mutableStateOf<ArchiveDialog>(ArchiveDialog.None) }
     var menu by remember { mutableStateOf(false) }
+    var selectionMenu by remember { mutableStateOf(false) }
+    var searchVisible by remember { mutableStateOf(false) }
     var pendingOpen by remember { mutableStateOf<ArchiveEntry?>(null) }
 
     LaunchedEffect(s.message) {
         s.message?.let { snackbar.showSnackbar(it); vm.consumeMessage() }
     }
-    LaunchedEffect(s.passwordNeeded) { if (s.passwordNeeded) dialog = ArchiveDialog.Password }
 
-    val pick = rememberLauncherForActivityResult(ActivityResultContracts.OpenMultipleDocuments()) { uris ->
-        if (uris.isEmpty()) return@rememberLauncherForActivityResult
-        scope.launch {
-            val staged = withContext(Dispatchers.IO) {
-                val dir = File(context.cacheDir, "archive-add/${System.nanoTime()}").apply { mkdirs() }
-                uris.mapNotNull { uri -> copyToDir(context, uri, dir) }
-            }
-            vm.add(staged)
-        }
-    }
-
-    fun leave() {
-        if (s.apkChanged) dialog = ArchiveDialog.LeaveApk else actions.onBack()
-    }
-
-    BackHandler {
-        when {
-            s.selected.isNotEmpty() -> vm.clearSelection()
-            vm.up() -> Unit
-            else -> leave()
-        }
+    LaunchedEffect(s.dir) {
+        if (s.searchQuery.isEmpty()) searchVisible = false
     }
 
     fun open(entry: ArchiveEntry) {
@@ -171,15 +207,26 @@ fun ArchiveScreen(
             actions.onOpenArsc(s.path, entry.path)
             return
         }
+        val images = vm.imagesInCurrentDir()
+        val imgIndex = images.indexOfFirst { it.path == entry.path }
+        if (imgIndex >= 0) {
+            if (entry.encrypted && !s.hasSessionPassword) {
+                pendingOpen = entry
+                scope.launch {
+                    runCatching { vm.materialize(entry) }
+                }
+            } else {
+                dialog = ArchiveDialog.ImageViewer(images, imgIndex)
+            }
+            return
+        }
         scope.launch {
             try {
                 actions.onOpenFile(vm.materialize(entry))
-            } catch (e: PasswordRequiredException) {
+            } catch (_: PasswordRequiredException) {
                 pendingOpen = entry
-                dialog = ArchiveDialog.Password
-            } catch (e: dev.cluvex.strata.core.archive.WrongPasswordException) {
+            } catch (_: WrongPasswordException) {
                 pendingOpen = entry
-                dialog = ArchiveDialog.Password
                 snackbar.showSnackbar(tr(R.string.archive_wrong_password))
             } catch (e: Exception) {
                 snackbar.showSnackbar(tr(R.string.archive_couldnt_open, entry.name, e.message ?: e.javaClass.simpleName))
@@ -187,33 +234,172 @@ fun ArchiveScreen(
         }
     }
 
+    LaunchedEffect(s.hasSessionPassword, s.passwordNeeded) {
+        val target = pendingOpen
+        if (target != null && s.hasSessionPassword && !s.passwordNeeded) {
+            pendingOpen = null
+            open(target)
+        }
+    }
+
+    val pick = rememberLauncherForActivityResult(ActivityResultContracts.OpenMultipleDocuments()) { uris ->
+        if (uris.isEmpty()) return@rememberLauncherForActivityResult
+        scope.launch {
+            val staged = withContext(Dispatchers.IO) {
+                val dir = File(context.cacheDir, "archive-add/${System.nanoTime()}").apply { mkdirs() }
+                uris.mapNotNull { uri -> copyToDir(context, uri, dir) }
+            }
+            if (staged.isEmpty()) return@launch
+            if (s.isArchiveEncrypted) {
+                dialog = ArchiveDialog.AddEncryptionChoice(staged)
+            } else {
+                vm.add(staged, encryptNewFiles = false)
+            }
+        }
+    }
+
+    fun launchOpenWith(prepared: PreparedExternalFile) {
+        runCatching {
+            val uri = fileProviderUri(context, prepared.file)
+            val intent = Intent(Intent.ACTION_VIEW).apply {
+                setDataAndType(uri, prepared.mimeType)
+                addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+            }
+            context.startActivity(Intent.createChooser(intent, prepared.entry.name))
+        }.onFailure { e ->
+            scope.launch { snackbar.showSnackbar(e.message ?: "Unable to open file") }
+        }
+    }
+
+    fun launchShare(files: List<PreparedExternalFile>) {
+        if (files.isEmpty()) return
+        runCatching {
+            val uris = ArrayList<Uri>(files.size)
+            for (item in files) {
+                uris.add(fileProviderUri(context, item.file))
+            }
+            val intent = if (uris.size == 1) {
+                Intent(Intent.ACTION_SEND).apply {
+                    type = files.first().mimeType
+                    putExtra(Intent.EXTRA_STREAM, uris.first())
+                    addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                }
+            } else {
+                val commonMime = if (files.all { it.mimeType.startsWith("image/") }) "image/*" else "*/*"
+                Intent(Intent.ACTION_SEND_MULTIPLE).apply {
+                    type = commonMime
+                    putParcelableArrayListExtra(Intent.EXTRA_STREAM, uris)
+                    addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                }
+            }
+            context.startActivity(Intent.createChooser(intent, "Share"))
+        }.onFailure { e ->
+            scope.launch { snackbar.showSnackbar(e.message ?: "Unable to share") }
+        }
+    }
+
+    fun leave() {
+        if (s.apkChanged) dialog = ArchiveDialog.LeaveApk else actions.onBack()
+    }
+
+    BackHandler {
+        when {
+            searchVisible -> {
+                searchVisible = false
+                vm.setSearchQuery("")
+            }
+            s.selected.isNotEmpty() -> vm.clearSelection()
+            vm.up() -> Unit
+            else -> leave()
+        }
+    }
+
     Scaffold(
         snackbarHost = { SnackbarHost(snackbar) },
         topBar = {
             if (s.selected.isNotEmpty()) {
+                val singleSelected = if (s.selected.size == 1) {
+                    s.entries.firstOrNull { it.path in s.selected }
+                } else {
+                    null
+                }
                 TopAppBar(
-                    navigationIcon = { IconButton(onClick = vm::clearSelection) { Icon(Icons.Rounded.Close, contentDescription = stringResource(R.string.common_clear_selection)) } },
+                    navigationIcon = {
+                        IconButton(onClick = vm::clearSelection) {
+                            Icon(Icons.Rounded.Close, contentDescription = stringResource(R.string.common_clear_selection))
+                        }
+                    },
                     title = { Text(pluralStringResource(R.plurals.archive_selected, s.selected.size, s.selected.size)) },
                     actions = {
-                        IconButton(onClick = vm::selectAll) { Icon(Icons.Rounded.SelectAll, contentDescription = stringResource(R.string.common_select_all)) }
                         IconButton(onClick = { dialog = ArchiveDialog.Extract(s.selected) }) {
                             Icon(Icons.Rounded.Unarchive, contentDescription = stringResource(R.string.archive_extract))
                         }
-                        if (s.canUpdate) {
-                            if (s.selected.size == 1) {
-                                IconButton(onClick = {
-                                    s.entries.firstOrNull { it.path in s.selected }?.let { dialog = ArchiveDialog.Rename(it) }
-                                }) { Icon(Icons.Rounded.DriveFileRenameOutline, contentDescription = stringResource(R.string.common_rename)) }
+                        IconButton(onClick = { vm.prepareShare(s.selected, ::launchShare) }) {
+                            Icon(Icons.Rounded.Share, contentDescription = "Share")
+                        }
+                        Box {
+                            IconButton(onClick = { selectionMenu = true }) {
+                                Icon(Icons.Rounded.MoreVert, contentDescription = stringResource(R.string.archive_options))
                             }
-                            IconButton(onClick = { dialog = ArchiveDialog.Delete(s.selected) }) {
-                                Icon(Icons.Rounded.Delete, contentDescription = stringResource(R.string.common_delete))
+                            DropdownMenu(expanded = selectionMenu, onDismissRequest = { selectionMenu = false }) {
+                                if (singleSelected != null && !singleSelected.isDirectory) {
+                                    DropdownMenuItem(
+                                        text = { Text("Open with") },
+                                        leadingIcon = { Icon(Icons.Rounded.OpenInNew, contentDescription = null) },
+                                        onClick = {
+                                            selectionMenu = false
+                                            vm.prepareOpenWith(singleSelected, ::launchOpenWith)
+                                        },
+                                    )
+                                }
+                                DropdownMenuItem(
+                                    text = { Text("Properties") },
+                                    leadingIcon = { Icon(Icons.Rounded.Info, contentDescription = null) },
+                                    onClick = {
+                                        selectionMenu = false
+                                        vm.showSelectionProperties()
+                                    },
+                                )
+                                DropdownMenuItem(
+                                    text = { Text("Select…") },
+                                    leadingIcon = { Icon(Icons.Rounded.SelectAll, contentDescription = null) },
+                                    onClick = {
+                                        selectionMenu = false
+                                        dialog = ArchiveDialog.SelectMenu
+                                    },
+                                )
+                                if (s.canUpdate) {
+                                    HorizontalDivider()
+                                    if (singleSelected != null) {
+                                        DropdownMenuItem(
+                                            text = { Text(stringResource(R.string.common_rename)) },
+                                            leadingIcon = { Icon(Icons.Rounded.DriveFileRenameOutline, contentDescription = null) },
+                                            onClick = {
+                                                selectionMenu = false
+                                                dialog = ArchiveDialog.Rename(singleSelected)
+                                            },
+                                        )
+                                    }
+                                    DropdownMenuItem(
+                                        text = { Text(stringResource(R.string.common_delete), color = MaterialTheme.colorScheme.error) },
+                                        leadingIcon = { Icon(Icons.Rounded.Delete, contentDescription = null, tint = MaterialTheme.colorScheme.error) },
+                                        onClick = {
+                                            selectionMenu = false
+                                            dialog = ArchiveDialog.Delete(s.selected)
+                                        },
+                                    )
+                                }
                             }
                         }
                     },
                 )
             } else {
                 TopAppBar(
-                    navigationIcon = { IconButton(onClick = ::leave) { Icon(Icons.AutoMirrored.Rounded.ArrowBack, contentDescription = stringResource(R.string.common_back)) } },
+                    navigationIcon = {
+                        IconButton(onClick = ::leave) {
+                            Icon(Icons.AutoMirrored.Rounded.ArrowBack, contentDescription = stringResource(R.string.common_back))
+                        }
+                    },
                     title = {
                         Column {
                             Text(isolated(s.name), maxLines = 1, overflow = TextOverflow.Ellipsis)
@@ -227,17 +413,50 @@ fun ArchiveScreen(
                         }
                     },
                     actions = {
+                        IconButton(
+                            onClick = {
+                                searchVisible = !searchVisible
+                                if (!searchVisible) vm.setSearchQuery("")
+                            },
+                            enabled = !s.loading,
+                        ) {
+                            Icon(Icons.Rounded.Search, contentDescription = "Search")
+                        }
+                        IconButton(onClick = vm::toggleViewMode, enabled = !s.loading) {
+                            Icon(
+                                if (s.viewMode == ArchiveViewMode.LIST) Icons.Rounded.GridView else Icons.Rounded.ViewList,
+                                contentDescription = "View",
+                            )
+                        }
                         IconButton(onClick = { dialog = ArchiveDialog.Extract(emptySet()) }, enabled = !s.loading) {
                             Icon(Icons.Rounded.Unarchive, contentDescription = stringResource(R.string.archive_extract_all))
                         }
                         Box {
-                            IconButton(onClick = { menu = true }) { Icon(Icons.Rounded.MoreVert, contentDescription = stringResource(R.string.archive_options)) }
+                            IconButton(onClick = { menu = true }) {
+                                Icon(Icons.Rounded.MoreVert, contentDescription = stringResource(R.string.archive_options))
+                            }
                             DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
+                                DropdownMenuItem(
+                                    text = { Text("Sort") },
+                                    leadingIcon = { Icon(Icons.Rounded.SwapVert, contentDescription = null) },
+                                    onClick = { menu = false; dialog = ArchiveDialog.Sort },
+                                )
+                                DropdownMenuItem(
+                                    text = { Text("Select…") },
+                                    leadingIcon = { Icon(Icons.Rounded.SelectAll, contentDescription = null) },
+                                    onClick = { menu = false; dialog = ArchiveDialog.SelectMenu },
+                                )
                                 if (s.canUpdate) {
-                                    DropdownMenuItem(text = { Text(stringResource(R.string.archive_add_files)) }, onClick = { menu = false; pick.launch(arrayOf("*/*")) })
+                                    DropdownMenuItem(
+                                        text = { Text(stringResource(R.string.archive_add_files)) },
+                                        onClick = { menu = false; pick.launch(arrayOf("*/*")) },
+                                    )
                                 }
                                 if (s.isApk) {
-                                    DropdownMenuItem(text = { Text(stringResource(R.string.common_sign_apk)) }, onClick = { menu = false; actions.onSignApk(s.path) })
+                                    DropdownMenuItem(
+                                        text = { Text(stringResource(R.string.common_sign_apk)) },
+                                        onClick = { menu = false; actions.onSignApk(s.path) },
+                                    )
                                 }
                                 DropdownMenuItem(
                                     text = { Text(stringResource(R.string.archive_show_in_files)) },
@@ -251,19 +470,76 @@ fun ArchiveScreen(
         },
     ) { padding ->
         Column(Modifier.fillMaxSize().padding(padding).padding(horizontal = 4.dp)) {
-            InnerPath(s.name, s.dir)
+            InnerPath(s.name, s.dir, s.isArchiveEncrypted, s.hasSessionPassword)
+
+            if (searchVisible) {
+                OutlinedTextField(
+                    value = s.searchQuery,
+                    onValueChange = vm::setSearchQuery,
+                    placeholder = { Text("Filter files in this folder…") },
+                    singleLine = true,
+                    leadingIcon = { Icon(Icons.Rounded.Search, contentDescription = null) },
+                    trailingIcon = {
+                        if (s.searchQuery.isNotEmpty()) {
+                            IconButton(onClick = { vm.setSearchQuery("") }) {
+                                Icon(Icons.Rounded.Close, contentDescription = "Clear")
+                            }
+                        }
+                    },
+                    shape = RoundedCornerShape(16.dp),
+                    modifier = Modifier.fillMaxWidth().padding(horizontal = 2.dp, vertical = 4.dp),
+                )
+            }
+
+            if (bgTasks.isNotEmpty()) {
+                BackgroundTasksBanner(
+                    tasks = bgTasks,
+                    onCancel = ArchiveBackgroundManager::cancel,
+                    onDismiss = ArchiveBackgroundManager::dismiss,
+                )
+            }
+
             when {
                 s.loading -> Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) { LoadingIndicator() }
                 s.error != null -> Box(Modifier.fillMaxSize().padding(24.dp), contentAlignment = Alignment.Center) {
                     Text(s.error ?: "", color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodyMedium)
                 }
-                else -> EntryList(s, onUp = { vm.up() }, onOpen = ::open, onToggle = { vm.toggle(it.path) })
+                s.viewMode == ArchiveViewMode.GRID -> EntryGrid(
+                    s = s,
+                    onUp = { vm.up() },
+                    onOpen = ::open,
+                    onToggle = { vm.toggle(it.path) },
+                )
+                else -> EntryList(
+                    s = s,
+                    onUp = { vm.up() },
+                    onOpen = ::open,
+                    onToggle = { vm.toggle(it.path) },
+                )
             }
         }
     }
 
     s.task?.let { TaskOverlay(it) }
     s.build?.let { dev.cluvex.strata.feature.build.BuildDialog(it, onClose = vm::closeBuild) }
+
+    s.properties?.let { props ->
+        PropertiesDialog(props = props, onDismiss = vm::dismissProperties)
+    }
+
+    if (s.passwordNeeded) {
+        PasswordDialog(
+            title = stringResource(R.string.archive_encrypted_title),
+            fileName = s.name,
+            wrong = s.wrongPassword,
+            onConfirm = { pw -> vm.submitPassword(pw) },
+            onDismiss = {
+                pendingOpen = null
+                vm.dismissPasswordPrompt()
+                if (s.totalEntries == 0) actions.onBack()
+            },
+        )
+    }
 
     s.encodeError?.takeIf { s.build == null }?.let { err ->
         AlertDialog(
@@ -282,7 +558,7 @@ fun ArchiveScreen(
         )
     }
 
-    if (s.modified.isNotEmpty() && dialog == ArchiveDialog.None && s.encodeError == null) {
+    if (s.modified.isNotEmpty() && dialog == ArchiveDialog.None && !s.passwordNeeded && s.encodeError == null) {
         ModifiedDialog(
             modified = s.modified,
             canUpdate = s.canUpdate,
@@ -299,7 +575,10 @@ fun ArchiveScreen(
             archivePath = s.path,
             count = d.paths.size,
             otherPaneDir = otherPaneDir,
-            onConfirm = { dest -> dialog = ArchiveDialog.None; vm.extract(d.paths, dest) },
+            onConfirm = { dest, inBackground ->
+                dialog = ArchiveDialog.None
+                vm.extract(d.paths, dest, inBackground = inBackground)
+            },
             onDismiss = { dialog = ArchiveDialog.None },
         )
         is ArchiveDialog.Rename -> InputDialog(
@@ -321,20 +600,54 @@ fun ArchiveScreen(
             },
             dismissButton = { TextButton(onClick = { dialog = ArchiveDialog.None }) { Text(stringResource(R.string.common_cancel)) } },
         )
-        ArchiveDialog.Password -> PasswordDialog(
-            title = stringResource(R.string.archive_encrypted_title),
-            fileName = s.name,
-            wrong = s.wrongPassword,
-            onConfirm = { pw ->
-                dialog = ArchiveDialog.None
-                vm.submitPassword(pw)
-                pendingOpen?.let { pendingOpen = null; open(it) }
+        ArchiveDialog.Sort -> SortDialog(
+            current = s.sort,
+            onSelectField = vm::setSortField,
+            onToggleDirection = vm::toggleSortDirection,
+            onFoldersFirst = vm::setFoldersFirst,
+            onDismiss = { dialog = ArchiveDialog.None },
+        )
+        ArchiveDialog.SelectMenu -> SelectModeDialog(
+            hasSelection = s.selected.isNotEmpty(),
+            onSelectAll = { vm.selectAll(); dialog = ArchiveDialog.None },
+            onInvert = { vm.invertSelection(); dialog = ArchiveDialog.None },
+            onClear = { vm.clearSelection(); dialog = ArchiveDialog.None },
+            onSelectByType = { type -> vm.selectByType(type); dialog = ArchiveDialog.None },
+            onDismiss = { dialog = ArchiveDialog.None },
+        )
+        is ArchiveDialog.AddEncryptionChoice -> AlertDialog(
+            onDismissRequest = { dialog = ArchiveDialog.None },
+            title = { Text(stringResource(R.string.archive_add_files)) },
+            text = { Text("This archive is password-protected. How should the new files be added?") },
+            confirmButton = {
+                TextButton(onClick = {
+                    val files = d.files
+                    dialog = ArchiveDialog.None
+                    vm.add(files, encryptNewFiles = true)
+                }) { Text("With password (AES-256)") }
             },
-            onDismiss = {
-                dialog = ArchiveDialog.None
-                pendingOpen = null
-                if (s.passwordNeeded && s.totalEntries == 0) actions.onBack()
+            dismissButton = {
+                Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                    TextButton(onClick = { dialog = ArchiveDialog.None }) {
+                        Text(stringResource(R.string.common_cancel))
+                    }
+                    TextButton(onClick = {
+                        val files = d.files
+                        dialog = ArchiveDialog.None
+                        vm.add(files, encryptNewFiles = false)
+                    }) { Text("Without password") }
+                }
             },
+        )
+        is ArchiveDialog.ImageViewer -> ArchiveImageViewerDialog(
+            images = d.images,
+            initialIndex = d.initialIndex,
+            materialize = vm::materialize,
+            onPageChanged = { entry -> vm.prefetchNeighbors(entry.path) },
+            onOpenWith = { entry -> vm.prepareOpenWith(entry, ::launchOpenWith) },
+            onShare = { entry -> vm.prepareShare(setOf(entry.path), ::launchShare) },
+            onProperties = { entry -> vm.showProperties(entry) },
+            onDismiss = { dialog = ArchiveDialog.None },
         )
         ArchiveDialog.LeaveApk -> AlertDialog(
             onDismissRequest = { dialog = ArchiveDialog.None },
@@ -348,34 +661,113 @@ fun ArchiveScreen(
                 }) { Text(stringResource(R.string.common_sign_apk)) }
             },
             dismissButton = {
-                TextButton(onClick = { dialog = ArchiveDialog.None; vm.acknowledgeApkChange(); actions.onBack() }) { Text(stringResource(R.string.common_later)) }
+                TextButton(onClick = { dialog = ArchiveDialog.None; vm.acknowledgeApkChange(); actions.onBack() }) {
+                    Text(stringResource(R.string.common_later))
+                }
             },
         )
     }
 }
 
 @Composable
-private fun InnerPath(name: String, dir: String) {
+private fun InnerPath(
+    name: String,
+    dir: String,
+    encrypted: Boolean,
+    unlocked: Boolean,
+) {
     Surface(
         color = MaterialTheme.colorScheme.surfaceContainerHigh,
         shape = RoundedCornerShape(16.dp),
         modifier = Modifier.fillMaxWidth().padding(horizontal = 2.dp, vertical = 4.dp),
     ) {
-        Column(Modifier.padding(horizontal = 12.dp, vertical = 6.dp)) {
-            Text(
-                if (dir.isEmpty()) name else dir.substringAfterLast('/'),
-                style = MaterialTheme.typography.titleSmall,
-                fontWeight = FontWeight.SemiBold,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-            )
-            Text(
-                "$name/" + dir,
-                style = MaterialTheme.typography.labelSmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                maxLines = 1,
-                overflow = TextOverflow.StartEllipsis,
-            )
+        Row(
+            Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Column(Modifier.weight(1f)) {
+                Text(
+                    if (dir.isEmpty()) name else dir.substringAfterLast('/'),
+                    style = MaterialTheme.typography.titleSmall,
+                    fontWeight = FontWeight.SemiBold,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+                Text(
+                    "$name/" + dir,
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 1,
+                    overflow = TextOverflow.StartEllipsis,
+                )
+            }
+            if (encrypted) {
+                Icon(
+                    Icons.Rounded.Lock,
+                    contentDescription = null,
+                    tint = if (unlocked) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.padding(start = 8.dp).size(18.dp),
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun BackgroundTasksBanner(
+    tasks: List<ArchiveBackgroundTask>,
+    onCancel: (String) -> Unit,
+    onDismiss: (String) -> Unit,
+) {
+    val task = tasks.firstOrNull() ?: return
+    Surface(
+        color = MaterialTheme.colorScheme.secondaryContainer,
+        shape = RoundedCornerShape(16.dp),
+        modifier = Modifier.fillMaxWidth().padding(horizontal = 2.dp, vertical = 4.dp),
+    ) {
+        Column(Modifier.padding(horizontal = 12.dp, vertical = 8.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Column(Modifier.weight(1f)) {
+                    Text(
+                        task.title,
+                        style = MaterialTheme.typography.labelLarge,
+                        fontWeight = FontWeight.SemiBold,
+                        color = MaterialTheme.colorScheme.onSecondaryContainer,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                    val subtitle = when (task.status) {
+                        ArchiveTaskStatus.RUNNING -> task.currentName.ifBlank { "Processing in background…" }
+                        ArchiveTaskStatus.COMPLETED -> "Completed · ${task.targetPath}"
+                        ArchiveTaskStatus.FAILED -> task.errorMessage ?: "Failed"
+                        ArchiveTaskStatus.CANCELLED -> "Cancelled"
+                    }
+                    Text(
+                        subtitle,
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSecondaryContainer.copy(alpha = 0.8f),
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
+                if (task.isActive) {
+                    TextButton(onClick = { onCancel(task.id) }) {
+                        Text(stringResource(R.string.common_cancel))
+                    }
+                } else {
+                    IconButton(onClick = { onDismiss(task.id) }, modifier = Modifier.size(32.dp)) {
+                        Icon(Icons.Rounded.Close, contentDescription = "Dismiss", modifier = Modifier.size(18.dp))
+                    }
+                }
+            }
+            if (task.isActive) {
+                val frac = task.progressFraction
+                if (frac != null) {
+                    LinearProgressIndicator(progress = { frac }, modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(4.dp)))
+                } else {
+                    LinearProgressIndicator(modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(4.dp)))
+                }
+            }
         }
     }
 }
@@ -401,16 +793,21 @@ private fun EntryList(
         }
         if (s.entries.isEmpty()) {
             item(key = "empty") {
-                ExpressiveEmptyState(stringResource(R.string.archive_empty_folder), Modifier.fillMaxWidth().padding(vertical = 32.dp), art = Art.EMPTY_FOLDER, maxHero = 140.dp)
+                ExpressiveEmptyState(
+                    stringResource(R.string.archive_empty_folder),
+                    Modifier.fillMaxWidth().padding(vertical = 32.dp),
+                    art = Art.EMPTY_FOLDER,
+                    maxHero = 140.dp,
+                )
             }
         }
         items(s.entries, key = { it.path }) { entry ->
-            val thumbPath = s.thumbnails[entry.path]
+            val thumbFile = s.thumbnails[entry.path]
             FileRow(
-                item = entry.toFileItem(thumbPath),
+                item = entry.toFileItem(thumbFile?.absolutePath),
                 selected = entry.path in s.selected,
                 flashKey = 0,
-                showThumbnail = thumbPath != null,
+                showThumbnail = thumbFile != null,
                 onClick = { if (selecting) onToggle(entry) else onOpen(entry) },
                 onLongClick = { onToggle(entry) },
                 onIconClick = { onToggle(entry) },
@@ -419,285 +816,42 @@ private fun EntryList(
     }
 }
 
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
-private fun UpRow(onClick: () -> Unit) {
+private fun EntryGrid(
+    s: ArchiveUiState,
+    onUp: () -> Unit,
+    onOpen: (ArchiveEntry) -> Unit,
+    onToggle: (ArchiveEntry) -> Unit,
+) {
+    val gridState = rememberLazyGridState()
+    LaunchedEffect(s.dir) { gridState.scrollToItem(0) }
+    val selecting = s.selected.isNotEmpty()
     val colors = MaterialTheme.colorScheme
-    val parentLabel = stringResource(R.string.archive_parent_folder)
-    Row(
-        Modifier
-            .fillMaxWidth()
-            .clip(RoundedCornerShape(14.dp))
-            .clickable(onClickLabel = parentLabel, onClick = onClick)
-            .padding(horizontal = 6.dp, vertical = 6.dp),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        Box(Modifier.size(40.dp).clip(RoundedCornerShape(12.dp)).background(colors.surfaceVariant), contentAlignment = Alignment.Center) {
-            Icon(Icons.Rounded.ArrowUpward, contentDescription = null, tint = colors.onSurfaceVariant)
+
+    Column(Modifier.fillMaxSize()) {
+        if (!s.atRoot) {
+            UpRow(onUp)
         }
-        Text("..", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold, modifier = Modifier.padding(start = 12.dp))
-    }
-}
-
-private const val FIRST_REAL_TIME = 378_691_200_000L
-
-private fun ArchiveEntry.toFileItem(localPath: String? = null) = FileItem(
-    name = name,
-    path = localPath ?: path,
-    isDirectory = isDirectory,
-    size = size.coerceAtLeast(0),
-    lastModified = if (time < FIRST_REAL_TIME) 0 else time,
-    isHidden = false,
-    canRead = true,
-    canWrite = false,
-)
-
-@Composable
-private fun ModifiedDialog(
-    modified: List<OpenedEntry>,
-    canUpdate: Boolean,
-    onUpdate: () -> Unit,
-    onDiscard: () -> Unit,
-    onIgnore: () -> Unit,
-    onLocate: (File) -> Unit,
-) {
-    if (!canUpdate) {
-        AlertDialog(
-            onDismissRequest = onIgnore,
-            title = { Text(stringResource(R.string.archive_cant_update_title)) },
-            text = { Text(stringResource(R.string.archive_cant_update_text)) },
-            confirmButton = { TextButton(onClick = onIgnore) { Text(stringResource(R.string.common_ok)) } },
-            dismissButton = { TextButton(onClick = { onLocate(modified.first().file) }) { Text(stringResource(R.string.archive_locate_file)) } },
-        )
-        return
-    }
-    AlertDialog(
-        onDismissRequest = { },
-        title = { Text(stringResource(R.string.archive_update_title)) },
-        text = {
-            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                if (modified.size == 1) {
-                    Text(stringResource(R.string.archive_modified_one, modified.first().entry.substringAfterLast('/')))
-                } else {
-                    Text(stringResource(R.string.archive_modified_many))
-                    modified.forEach {
-                        Text(it.entry, style = MaterialTheme.typography.bodySmall, fontFamily = FontFamily.Monospace)
-                    }
-                }
-            }
-        },
-        confirmButton = { TextButton(onClick = onUpdate) { Text(stringResource(R.string.archive_update)) } },
-        dismissButton = { TextButton(onClick = onDiscard) { Text(stringResource(R.string.common_discard)) } },
-    )
-}
-
-@Composable
-private fun ExtractDialog(
-    archivePath: String,
-    count: Int,
-    otherPaneDir: String?,
-    onConfirm: (String) -> Unit,
-    onDismiss: () -> Unit,
-) {
-    val parent = File(archivePath).parent ?: "/"
-    val separate = File(parent, ArchiveManager.extractionFolderName(File(archivePath).name)).path
-    val intoNew = stringResource(R.string.archive_into_new_folder)
-    val nextTo = stringResource(R.string.archive_next_to_archive)
-    val otherPane = stringResource(R.string.archive_other_pane_folder)
-    val options = buildList {
-        add(intoNew to separate)
-        add(nextTo to parent)
-        if (otherPaneDir != null && otherPaneDir != parent) add(otherPane to otherPaneDir)
-    }
-    var choice by remember { mutableStateOf(0) }
-    var dest by remember { mutableStateOf(options[0].second) }
-    var showPicker by remember { mutableStateOf(false) }
-
-    if (showPicker) {
-        val initialDir = remember(dest) {
-            val f = File(dest.trim())
-            when {
-                f.isDirectory -> f
-                f.parentFile?.isDirectory == true -> f.parentFile!!
-                else -> Environment.getExternalStorageDirectory() ?: File("/")
-            }
-        }
-        FolderPickerDialog(
-            initialDir = initialDir,
-            onSelect = { selectedPath ->
-                dest = selectedPath
-                choice = options.indexOfFirst { it.second == selectedPath }
-                showPicker = false
-            },
-            onDismiss = { showPicker = false },
-        )
-    }
-
-    AlertDialog(
-        onDismissRequest = onDismiss,
-        title = { Text(if (count == 0) stringResource(R.string.archive_extract_all) else pluralStringResource(R.plurals.archive_extract_items, count, count)) },
-        text = {
-            Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                options.forEachIndexed { i, (label, target) ->
-                    Row(
-                        Modifier
-                            .fillMaxWidth()
-                            .clip(RoundedCornerShape(12.dp))
-                            .selectable(selected = choice == i, role = Role.RadioButton, onClick = { choice = i; dest = target })
-                            .padding(vertical = 2.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        RadioButton(selected = choice == i, onClick = null)
-                        Text(label, modifier = Modifier.padding(start = 8.dp))
-                    }
-                }
-                OutlinedTextField(
-                    value = dest,
-                    onValueChange = {
-                        dest = it
-                        choice = options.indexOfFirst { opt -> opt.second == it }
-                    },
-                    label = { Text(stringResource(R.string.archive_extract_to)) },
-                    trailingIcon = {
-                        IconButton(onClick = { showPicker = true }) {
-                            Icon(Icons.Rounded.FolderOpen, contentDescription = stringResource(R.string.archive_extract_to))
-                        }
-                    },
-                    textStyle = MaterialTheme.typography.bodySmall.copy(fontFamily = FontFamily.Monospace, textDirection = TextDirection.Ltr),
-                    modifier = Modifier.fillMaxWidth().padding(top = 8.dp),
-                )
-            }
-        },
-        confirmButton = { TextButton(onClick = { onConfirm(dest.trim()) }, enabled = dest.isNotBlank()) { Text(stringResource(R.string.archive_extract)) } },
-        dismissButton = { TextButton(onClick = onDismiss) { Text(stringResource(R.string.common_cancel)) } },
-    )
-}
-
-@OptIn(ExperimentalMaterial3ExpressiveApi::class)
-@Composable
-private fun FolderPickerDialog(
-    initialDir: File,
-    onSelect: (String) -> Unit,
-    onDismiss: () -> Unit,
-) {
-    val storageRoot = remember { Environment.getExternalStorageDirectory()?.absolutePath ?: "/storage/emulated/0" }
-    var currentDir by remember(initialDir) { mutableStateOf(initialDir) }
-    val folders by produceState<List<File>?>(null, currentDir) {
-        value = withContext(Dispatchers.IO) {
-            currentDir.listFiles()
-                ?.filter { it.isDirectory && !it.isHidden }
-                ?.sortedBy { it.name.lowercase() }
-                ?: emptyList()
-        }
-    }
-    val parent = currentDir.parentFile
-    val canGoUp = remember(currentDir, storageRoot) {
-        parent != null && (currentDir.absolutePath != storageRoot || parent.listFiles() != null) && parent.canRead()
-    }
-    val colors = MaterialTheme.colorScheme
-    val listState = rememberLazyListState()
-    LaunchedEffect(currentDir) { listState.scrollToItem(0) }
-
-    AlertDialog(
-        onDismissRequest = onDismiss,
-        title = { Text(stringResource(R.string.archive_extract_to)) },
-        text = {
-            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                Surface(
-                    color = colors.surfaceContainerHigh,
-                    shape = RoundedCornerShape(16.dp),
-                    modifier = Modifier.fillMaxWidth(),
-                ) {
-                    Column(Modifier.padding(horizontal = 12.dp, vertical = 8.dp)) {
-                        Text(
-                            currentDir.name.ifBlank { "/" },
-                            style = MaterialTheme.typography.titleSmall,
-                            fontWeight = FontWeight.SemiBold,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                        )
-                        Text(
-                            currentDir.absolutePath,
-                            style = MaterialTheme.typography.labelSmall.copy(fontFamily = FontFamily.Monospace, textDirection = TextDirection.Ltr),
-                            color = colors.onSurfaceVariant,
-                            maxLines = 1,
-                            overflow = TextOverflow.StartEllipsis,
-                        )
-                    }
-                }
-                Box(Modifier.fillMaxWidth().heightIn(min = 180.dp, max = 320.dp)) {
-                    val items = folders
-                    if (items == null) {
-                        LoadingIndicator(Modifier.align(Alignment.Center))
-                    } else {
-                        LazyColumn(
-                            state = listState,
-                            modifier = Modifier.fillMaxWidth(),
-                            verticalArrangement = Arrangement.spacedBy(2.dp),
-                        ) {
-                            if (canGoUp && parent != null) {
-                                item(key = "..") { UpRow { currentDir = parent } }
-                            }
-                            if (items.isEmpty()) {
-                                item(key = "empty") {
-                                    Text(
-                                        stringResource(R.string.archive_empty_folder),
-                                        style = MaterialTheme.typography.bodyMedium,
-                                        color = colors.onSurfaceVariant,
-                                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 24.dp),
-                                    )
-                                }
-                            }
-                            items(items, key = { it.absolutePath }) { dir ->
-                                Row(
-                                    Modifier
-                                        .fillMaxWidth()
-                                        .clip(RoundedCornerShape(14.dp))
-                                        .clickable { currentDir = dir }
-                                        .padding(horizontal = 6.dp, vertical = 6.dp),
-                                    verticalAlignment = Alignment.CenterVertically,
-                                ) {
-                                    Box(
-                                        Modifier
-                                            .size(40.dp)
-                                            .clip(RoundedCornerShape(12.dp))
-                                            .background(colors.secondaryContainer),
-                                        contentAlignment = Alignment.Center,
-                                    ) {
-                                        Icon(Icons.Rounded.Folder, contentDescription = null, tint = colors.onSecondaryContainer)
-                                    }
-                                    Text(
-                                        dir.name,
-                                        style = MaterialTheme.typography.titleMedium,
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis,
-                                        modifier = Modifier.padding(start = 12.dp),
-                                    )
-                                }
-                            }
-                        }
-                    }
-                }
-            }
-        },
-        confirmButton = {
-            TextButton(onClick = { onSelect(currentDir.absolutePath) }) {
-                Text(stringResource(R.string.common_ok))
-            }
-        },
-        dismissButton = {
-            TextButton(onClick = onDismiss) {
-                Text(stringResource(R.string.common_cancel))
-            }
-        },
-    )
-}
-
-private fun copyToDir(context: android.content.Context, uri: Uri, dir: File): File? = runCatching {
-    val name = context.contentResolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)?.use { c ->
-        if (c.moveToFirst()) c.getString(0) else null
-    } ?: uri.lastPathSegment?.substringAfterLast('/') ?: "file"
-    val safe = name.replace('/', '_')
-    val out = File(dir, safe)
-    context.contentResolver.openInputStream(uri)?.use { input -> out.outputStream().use { input.copyTo(it) } } ?: return null
-    out
-}.getOrNull()
+        if (s.entries.isEmpty()) {
+            ExpressiveEmptyState(
+                stringResource(R.string.archive_empty_folder),
+                Modifier.fillMaxWidth().padding(vertical = 32.dp),
+                art = Art.EMPTY_FOLDER,
+                maxHero = 140.dp,
+            )
+        } else {
+            LazyVerticalGrid(
+                state = gridState,
+                columns = GridCells.Adaptive(minSize = 104.dp),
+                modifier = Modifier.fillMaxSize().testTag("archive-grid"),
+                contentPadding = PaddingValues(6.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                gridItems(s.entries, key = { it.path }) { entry ->
+                    val selected = entry.path in s.selected
+                    val thumbFile = s.thumbnails[entry.path]
+                    val bitmap by produceState<Bitmap?>(null, thumbFile) {
+                        value = thumbFile?.let { file ->
+                            withContext(Dispatchers.IO)
