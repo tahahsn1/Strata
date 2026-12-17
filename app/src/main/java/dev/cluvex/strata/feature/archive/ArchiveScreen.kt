@@ -94,7 +94,6 @@ import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Surface
-import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
@@ -733,61 +732,65 @@ private fun InnerPath(
     val segments = remember(dir) {
         if (dir.isEmpty()) emptyList() else dir.split('/').filter { it.isNotEmpty() }
     }
+    val scrollState = rememberScrollState()
+    LaunchedEffect(dir, segments.size) {
+        scrollState.animateScrollTo(scrollState.maxValue)
+    }
     Surface(
         color = MaterialTheme.colorScheme.surfaceContainerHigh,
         shape = RoundedCornerShape(16.dp),
         modifier = Modifier.fillMaxWidth().padding(horizontal = 2.dp, vertical = 4.dp),
     ) {
         Row(
-            Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
+            Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            Column(Modifier.weight(1f)) {
+            Row(
+                Modifier
+                    .weight(1f)
+                    .horizontalScroll(scrollState),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                val rootActive = segments.isEmpty()
                 Text(
-                    if (dir.isEmpty()) name else dir.substringAfterLast('/'),
-                    style = MaterialTheme.typography.titleMedium,
-                    fontWeight = FontWeight.SemiBold,
+                    isolated(name.uppercase()),
+                    style = MaterialTheme.typography.labelLarge,
+                    fontWeight = if (rootActive) FontWeight.Bold else FontWeight.Medium,
+                    color = if (rootActive) {
+                        MaterialTheme.colorScheme.onSurface
+                    } else {
+                        MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.65f)
+                    },
                     maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(8.dp))
+                        .clickable { onNavigateDir("") }
+                        .padding(horizontal = 4.dp, vertical = 2.dp),
                 )
-                Row(
-                    Modifier
-                        .fillMaxWidth()
-                        .horizontalScroll(rememberScrollState()),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
+                segments.forEachIndexed { index, part ->
+                    val targetPath = segments.subList(0, index + 1).joinToString("/")
+                    val isLast = index == segments.lastIndex
+                    Icon(
+                        Icons.Rounded.ChevronRight,
+                        contentDescription = null,
+                        tint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.55f),
+                        modifier = Modifier.size(16.dp),
+                    )
                     Text(
-                        isolated(name),
-                        style = MaterialTheme.typography.labelMedium,
-                        color = if (segments.isEmpty()) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.primary,
-                        fontWeight = if (segments.isEmpty()) FontWeight.SemiBold else FontWeight.Normal,
+                        isolated(part.uppercase()),
+                        style = MaterialTheme.typography.labelLarge,
+                        fontWeight = if (isLast) FontWeight.Bold else FontWeight.Medium,
+                        color = if (isLast) {
+                            MaterialTheme.colorScheme.onSurface
+                        } else {
+                            MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.65f)
+                        },
                         maxLines = 1,
                         modifier = Modifier
-                            .clip(RoundedCornerShape(6.dp))
-                            .clickable { onNavigateDir("") }
-                            .padding(vertical = 2.dp),
+                            .clip(RoundedCornerShape(8.dp))
+                            .clickable { onNavigateDir(targetPath) }
+                            .padding(horizontal = 4.dp, vertical = 2.dp),
                     )
-                    segments.forEachIndexed { index, part ->
-                        val targetPath = segments.subList(0, index + 1).joinToString("/")
-                        val isLast = index == segments.lastIndex
-                        Icon(
-                            Icons.Rounded.ChevronRight,
-                            contentDescription = null,
-                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                            modifier = Modifier.size(16.dp),
-                        )
-                        Text(
-                            isolated(part),
-                            style = MaterialTheme.typography.labelMedium,
-                            color = if (isLast) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.primary,
-                            fontWeight = if (isLast) FontWeight.SemiBold else FontWeight.Normal,
-                            maxLines = 1,
-                            modifier = Modifier
-                                .clip(RoundedCornerShape(6.dp))
-                                .clickable { onNavigateDir(targetPath) }
-                                .padding(vertical = 2.dp),
-                        )
-                    }
                 }
             }
             if (encrypted) {
@@ -1161,9 +1164,12 @@ private fun ArchiveImageViewerDialog(
                             )
                         }
                         .pointerInput(entry.path) {
-                            detectTransformGestures { _, pan, zoom, _ ->
+                            detectTransformGestures(panZoomLock = false) { _, pan, zoom, _ ->
                                 val nextScale = (scale * zoom).coerceIn(1f, 4f)
-                                if (nextScale <= 1.01f) {
+                                if (nextScale <= 1.01f && scale <= 1.01f) {
+                                    scale = 1f
+                                    offset = Offset.Zero
+                                } else if (nextScale <= 1.01f) {
                                     scale = 1f
                                     offset = Offset.Zero
                                 } else {
