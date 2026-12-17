@@ -51,6 +51,8 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
+import androidx.compose.material.icons.automirrored.rounded.NavigateBefore
+import androidx.compose.material.icons.automirrored.rounded.NavigateNext
 import androidx.compose.material.icons.rounded.ArrowUpward
 import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.ChevronRight
@@ -128,8 +130,6 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextDirection
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.window.Dialog
-import androidx.compose.ui.window.DialogProperties
 import androidx.core.content.FileProvider
 import androidx.lifecycle.compose.LifecycleResumeEffect
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -316,7 +316,9 @@ fun ArchiveScreen(
         if (s.apkChanged) dialog = ArchiveDialog.LeaveApk else actions.onBack()
     }
 
-    BackHandler {
+    val activeImageViewer = dialog as? ArchiveDialog.ImageViewer
+
+    BackHandler(enabled = activeImageViewer == null) {
         when {
             searchVisible -> {
                 searchVisible = false
@@ -572,6 +574,19 @@ fun ArchiveScreen(
         }
     }
 
+    if (activeImageViewer != null) {
+        ArchiveImageViewerOverlay(
+            images = activeImageViewer.images,
+            initialIndex = activeImageViewer.initialIndex,
+            materialize = vm::materialize,
+            onPageChanged = { entry -> vm.prefetchNeighbors(entry.path) },
+            onOpenWith = { entry -> vm.prepareOpenWith(entry, ::launchOpenWith) },
+            onShare = { entry -> vm.prepareShare(setOf(entry.path), ::launchShare) },
+            onProperties = { entry -> vm.showProperties(entry) },
+            onDismiss = { dialog = ArchiveDialog.None },
+        )
+    }
+
     s.task?.let { TaskOverlay(it) }
     s.build?.let { dev.cluvex.strata.feature.build.BuildDialog(it, onClose = vm::closeBuild) }
 
@@ -622,7 +637,7 @@ fun ArchiveScreen(
     }
 
     when (val d = dialog) {
-        ArchiveDialog.None -> Unit
+        ArchiveDialog.None, is ArchiveDialog.ImageViewer -> Unit
         is ArchiveDialog.Extract -> ExtractDialog(
             archivePath = s.path,
             count = d.paths.size,
@@ -690,16 +705,6 @@ fun ArchiveScreen(
                     }) { Text("Without password") }
                 }
             },
-        )
-        is ArchiveDialog.ImageViewer -> ArchiveImageViewerDialog(
-            images = d.images,
-            initialIndex = d.initialIndex,
-            materialize = vm::materialize,
-            onPageChanged = { entry -> vm.prefetchNeighbors(entry.path) },
-            onOpenWith = { entry -> vm.prepareOpenWith(entry, ::launchOpenWith) },
-            onShare = { entry -> vm.prepareShare(setOf(entry.path), ::launchShare) },
-            onProperties = { entry -> vm.showProperties(entry) },
-            onDismiss = { dialog = ArchiveDialog.None },
         )
         ArchiveDialog.LeaveApk -> AlertDialog(
             onDismissRequest = { dialog = ArchiveDialog.None },
@@ -1054,7 +1059,7 @@ private fun EntryGrid(
 
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalMaterial3ExpressiveApi::class)
 @Composable
-private fun ArchiveImageViewerDialog(
+private fun ArchiveImageViewerOverlay(
     images: List<ArchiveEntry>,
     initialIndex: Int,
     materialize: suspend (ArchiveEntry) -> File,
@@ -1066,105 +1071,63 @@ private fun ArchiveImageViewerDialog(
 ) {
     val safeInitial = initialIndex.coerceIn(0, (images.size - 1).coerceAtLeast(0))
     val pagerState = rememberPagerState(initialPage = safeInitial, pageCount = { images.size })
+    val scope = rememberCoroutineScope()
     val currentEntry = images.getOrNull(pagerState.currentPage)
     var currentZoomed by remember { mutableStateOf(false) }
+
+    BackHandler(onBack = onDismiss)
 
     LaunchedEffect(pagerState.currentPage) {
         currentZoomed = false
         images.getOrNull(pagerState.currentPage)?.let(onPageChanged)
     }
 
-    Dialog(
-        onDismissRequest = onDismiss,
-        properties = DialogProperties(usePlatformDefaultWidth = false),
+    Box(
+        Modifier
+            .fillMaxSize()
+            .background(Color.Black),
     ) {
-        Scaffold(
-            containerColor = Color.Black,
-            topBar = {
-                TopAppBar(
-                    colors = TopAppBarDefaults.topAppBarColors(
-                        containerColor = Color.Black.copy(alpha = 0.72f),
-                        titleContentColor = Color.White,
-                        navigationIconContentColor = Color.White,
-                        actionIconContentColor = Color.White,
-                    ),
-                    navigationIcon = {
-                        IconButton(onClick = onDismiss) {
-                            Icon(Icons.AutoMirrored.Rounded.ArrowBack, contentDescription = stringResource(R.string.common_back))
-                        }
-                    },
-                    title = {
-                        Column {
-                            Text(
-                                currentEntry?.name.orEmpty(),
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
-                                style = MaterialTheme.typography.titleMedium,
-                            )
-                            if (images.isNotEmpty()) {
-                                Text(
-                                    "${pagerState.currentPage + 1} / ${images.size}",
-                                    style = MaterialTheme.typography.labelSmall,
-                                    color = Color.White.copy(alpha = 0.75f),
-                                )
-                            }
-                        }
-                    },
-                    actions = {
-                        if (currentEntry != null) {
-                            IconButton(onClick = { onOpenWith(currentEntry) }) {
-                                Icon(Icons.Rounded.OpenInNew, contentDescription = "Open with")
-                            }
-                            IconButton(onClick = { onShare(currentEntry) }) {
-                                Icon(Icons.Rounded.Share, contentDescription = "Share")
-                            }
-                            IconButton(onClick = { onProperties(currentEntry) }) {
-                                Icon(Icons.Rounded.Info, contentDescription = "Properties")
-                            }
-                        }
-                    },
-                )
-            },
-        ) { padding ->
-            HorizontalPager(
-                state = pagerState,
-                userScrollEnabled = !currentZoomed,
-                modifier = Modifier.fillMaxSize().padding(padding),
-            ) { page ->
-                val entry = images[page]
-                var scale by remember(entry.path) { mutableFloatStateOf(1f) }
-                var offset by remember(entry.path) { mutableStateOf(Offset.Zero) }
+        HorizontalPager(
+            state = pagerState,
+            userScrollEnabled = !currentZoomed,
+            beyondViewportPageCount = 1,
+            modifier = Modifier.fillMaxSize(),
+        ) { page ->
+            val entry = images[page]
+            var scale by remember(entry.path) { mutableFloatStateOf(1f) }
+            var offset by remember(entry.path) { mutableStateOf(Offset.Zero) }
 
-                LaunchedEffect(scale, pagerState.currentPage) {
-                    if (pagerState.currentPage == page) {
-                        currentZoomed = scale > 1.01f
+            LaunchedEffect(scale, pagerState.currentPage) {
+                if (pagerState.currentPage == page) {
+                    currentZoomed = scale > 1.01f
+                }
+            }
+
+            val loaded by produceState<Result<Bitmap>?>(null, entry.path) {
+                value = runCatching {
+                    val file = materialize(entry)
+                    withContext(Dispatchers.IO) {
+                        decodeScaledBitmap(file, 2048) ?: error("Unable to decode image")
                     }
                 }
-
-                val loaded by produceState<Result<Bitmap>?>(null, entry.path) {
-                    value = runCatching {
-                        val file = materialize(entry)
-                        withContext(Dispatchers.IO) {
-                            decodeScaledBitmap(file, 2048) ?: error("Unable to decode image")
-                        }
+            }
+            Box(
+                Modifier
+                    .fillMaxSize()
+                    .pointerInput(entry.path) {
+                        detectTapGestures(
+                            onDoubleTap = {
+                                if (scale > 1.01f) {
+                                    scale = 1f
+                                    offset = Offset.Zero
+                                } else {
+                                    scale = 2.5f
+                                }
+                            },
+                        )
                     }
-                }
-                Box(
-                    Modifier
-                        .fillMaxSize()
-                        .pointerInput(entry.path) {
-                            detectTapGestures(
-                                onDoubleTap = {
-                                    if (scale > 1.01f) {
-                                        scale = 1f
-                                        offset = Offset.Zero
-                                    } else {
-                                        scale = 2.5f
-                                    }
-                                },
-                            )
-                        }
-                        .pointerInput(entry.path) {
+                    .pointerInput(entry.path, scale > 1.01f) {
+                        if (scale > 1.01f) {
                             detectTransformGestures(panZoomLock = false) { _, pan, zoom, _ ->
                                 val nextScale = (scale * zoom).coerceIn(1f, 4f)
                                 if (nextScale <= 1.01f) {
@@ -1180,37 +1143,131 @@ private fun ArchiveImageViewerDialog(
                                     )
                                 }
                             }
-                        },
-                    contentAlignment = Alignment.Center,
-                ) {
-                    when {
-                        loaded == null -> LoadingIndicator()
-                        loaded!!.isSuccess -> {
-                            val bmp = loaded!!.getOrNull()
-                            if (bmp != null) {
-                                Image(
-                                    bitmap = bmp.asImageBitmap(),
-                                    contentDescription = entry.name,
-                                    contentScale = ContentScale.Fit,
-                                    modifier = Modifier
-                                        .fillMaxSize()
-                                        .graphicsLayer {
-                                            scaleX = scale
-                                            scaleY = scale
-                                            translationX = offset.x
-                                            translationY = offset.y
-                                        },
-                                )
-                            }
                         }
-                        else -> Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                            Icon(Icons.Rounded.Image, contentDescription = null, tint = Color.White.copy(alpha = 0.6f), modifier = Modifier.size(48.dp))
-                            Text(
-                                loaded!!.exceptionOrNull()?.message ?: "Unable to load image",
-                                color = Color.White.copy(alpha = 0.8f),
-                                style = MaterialTheme.typography.bodyMedium,
+                    },
+                contentAlignment = Alignment.Center,
+            ) {
+                when {
+                    loaded == null -> LoadingIndicator()
+                    loaded!!.isSuccess -> {
+                        val bmp = loaded!!.getOrNull()
+                        if (bmp != null) {
+                            Image(
+                                bitmap = bmp.asImageBitmap(),
+                                contentDescription = entry.name,
+                                contentScale = ContentScale.Fit,
+                                modifier = Modifier
+                                    .fillMaxSize()
+                                    .graphicsLayer {
+                                        scaleX = scale
+                                        scaleY = scale
+                                        translationX = offset.x
+                                        translationY = offset.y
+                                    },
                             )
                         }
+                    }
+                    else -> Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Icon(Icons.Rounded.Image, contentDescription = null, tint = Color.White.copy(alpha = 0.6f), modifier = Modifier.size(48.dp))
+                        Text(
+                            loaded!!.exceptionOrNull()?.message ?: "Unable to load image",
+                            color = Color.White.copy(alpha = 0.8f),
+                            style = MaterialTheme.typography.bodyMedium,
+                        )
+                    }
+                }
+            }
+        }
+
+        TopAppBar(
+            colors = TopAppBarDefaults.topAppBarColors(
+                containerColor = Color.Black.copy(alpha = 0.65f),
+                titleContentColor = Color.White,
+                navigationIconContentColor = Color.White,
+                actionIconContentColor = Color.White,
+            ),
+            navigationIcon = {
+                IconButton(onClick = onDismiss) {
+                    Icon(Icons.AutoMirrored.Rounded.ArrowBack, contentDescription = stringResource(R.string.common_back))
+                }
+            },
+            title = {
+                Column {
+                    Text(
+                        currentEntry?.name.orEmpty(),
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        style = MaterialTheme.typography.titleMedium,
+                    )
+                    if (images.isNotEmpty()) {
+                        Text(
+                            "${pagerState.currentPage + 1} / ${images.size}",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = Color.White.copy(alpha = 0.75f),
+                        )
+                    }
+                }
+            },
+            actions = {
+                if (currentEntry != null) {
+                    IconButton(onClick = { onOpenWith(currentEntry) }) {
+                        Icon(Icons.Rounded.OpenInNew, contentDescription = "Open with")
+                    }
+                    IconButton(onClick = { onShare(currentEntry) }) {
+                        Icon(Icons.Rounded.Share, contentDescription = "Share")
+                    }
+                    IconButton(onClick = { onProperties(currentEntry) }) {
+                        Icon(Icons.Rounded.Info, contentDescription = "Properties")
+                    }
+                }
+            },
+            modifier = Modifier.align(Alignment.TopCenter),
+        )
+
+        if (images.size > 1) {
+            Row(
+                Modifier
+                    .align(Alignment.BottomCenter)
+                    .padding(bottom = 20.dp),
+                horizontalArrangement = Arrangement.spacedBy(16.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Surface(
+                    shape = CircleShape,
+                    color = Color.Black.copy(alpha = 0.6f),
+                ) {
+                    IconButton(
+                        enabled = pagerState.currentPage > 0,
+                        onClick = {
+                            scope.launch {
+                                pagerState.animateScrollToPage(pagerState.currentPage - 1)
+                            }
+                        },
+                    ) {
+                        Icon(
+                            Icons.AutoMirrored.Rounded.NavigateBefore,
+                            contentDescription = null,
+                            tint = if (pagerState.currentPage > 0) Color.White else Color.White.copy(alpha = 0.35f),
+                        )
+                    }
+                }
+                Surface(
+                    shape = CircleShape,
+                    color = Color.Black.copy(alpha = 0.6f),
+                ) {
+                    IconButton(
+                        enabled = pagerState.currentPage < images.lastIndex,
+                        onClick = {
+                            scope.launch {
+                                pagerState.animateScrollToPage(pagerState.currentPage + 1)
+                            }
+                        },
+                    ) {
+                        Icon(
+                            Icons.AutoMirrored.Rounded.NavigateNext,
+                            contentDescription = null,
+                            tint = if (pagerState.currentPage < images.lastIndex) Color.White else Color.White.copy(alpha = 0.35f),
+                        )
                     }
                 }
             }
