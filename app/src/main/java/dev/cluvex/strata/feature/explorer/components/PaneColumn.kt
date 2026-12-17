@@ -1,6 +1,5 @@
 package dev.cluvex.strata.feature.explorer.components
 
-import dev.cluvex.strata.ui.asPath
 import dev.cluvex.strata.ui.isolated
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
@@ -21,6 +20,7 @@ import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.gestures.scrollBy
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -39,9 +39,11 @@ import androidx.compose.foundation.lazy.grid.items
 import androidx.compose.foundation.lazy.grid.rememberLazyGridState
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowRight
 import androidx.compose.material.icons.rounded.ArrowUpward
 import androidx.compose.material.icons.rounded.FolderOff
 import androidx.compose.material3.CircularProgressIndicator
@@ -107,7 +109,6 @@ import dev.cluvex.strata.ui.expressive.ArtTone
 import dev.cluvex.strata.ui.expressive.ExpressiveEmptyState
 import dev.cluvex.strata.ui.expressive.HeroShapes
 import kotlinx.coroutines.delay
-import java.io.File
 
 private data class FolderPage(
     val path: String,
@@ -120,6 +121,8 @@ private data class FolderPage(
     val revealSeq: Int,
 )
 
+private data class PathCrumb(val label: String, val targetPath: String)
+
 @OptIn(ExperimentalMaterial3ExpressiveApi::class)
 @Composable
 fun PaneColumn(
@@ -131,6 +134,7 @@ fun PaneColumn(
     onActivate: () -> Unit,
     onUp: () -> Unit,
     onOpen: (FileItem) -> Unit,
+    onOpenPath: (String) -> Unit,
     onToggleSelect: (FileItem) -> Unit,
     onItemMenu: (FileItem) -> Unit,
     onJumpTo: () -> Unit,
@@ -181,6 +185,7 @@ fun PaneColumn(
             loading = state.loading,
             viaRoot = state.viaRoot,
             readOnly = state.readOnly,
+            onSelectPath = onOpenPath,
             onLongPress = onJumpTo,
         )
 
@@ -526,6 +531,48 @@ private fun ParentRow(onClick: () -> Unit, look: DropLook = DropLook.NONE) {
     }
 }
 
+private fun buildCrumbs(path: String, display: String?, rootPath: String, internalLabel: String, rootLabel: String): List<PathCrumb> {
+    if (display != null) {
+        val parsed = RemoteUri.parse(path)
+        val prefix = display.substringBefore(':').ifBlank { "REMOTE" }.uppercase()
+        val rel = parsed?.second?.trim('/') ?: ""
+        val result = mutableListOf(PathCrumb(prefix, parsed?.let { RemoteUri.of(it.first, "/") } ?: path))
+        if (rel.isNotEmpty() && parsed != null) {
+            var acc = ""
+            for (part in rel.split('/')) {
+                if (part.isBlank()) continue
+                acc = "$acc/$part"
+                result += PathCrumb(part.uppercase(), RemoteUri.of(parsed.first, acc))
+            }
+        }
+        return result
+    }
+    val cleanRoot = rootPath.trimEnd('/').ifEmpty { "/storage/emulated/0" }
+    val cleanPath = path.trimEnd('/').ifEmpty { "/" }
+    if (cleanPath == "/") return listOf(PathCrumb(rootLabel.uppercase(), "/"))
+    if (cleanPath == cleanRoot || cleanPath.startsWith("$cleanRoot/")) {
+        val result = mutableListOf(PathCrumb(internalLabel.uppercase(), cleanRoot))
+        val rel = cleanPath.removePrefix(cleanRoot).trim('/')
+        if (rel.isNotEmpty()) {
+            var acc = cleanRoot
+            for (part in rel.split('/')) {
+                if (part.isBlank()) continue
+                acc = "$acc/$part"
+                result += PathCrumb(part.uppercase(), acc)
+            }
+        }
+        return result
+    }
+    val parts = cleanPath.trim('/').split('/').filter { it.isNotBlank() }
+    val result = mutableListOf(PathCrumb(rootLabel.uppercase(), "/"))
+    var acc = ""
+    for (part in parts) {
+        acc = "$acc/$part"
+        result += PathCrumb(part.uppercase(), acc)
+    }
+    return result
+}
+
 @OptIn(ExperimentalFoundationApi::class, ExperimentalMaterial3ExpressiveApi::class)
 @Composable
 private fun PathHeader(
@@ -535,42 +582,72 @@ private fun PathHeader(
     highlighted: Boolean,
     loading: Boolean,
     viaRoot: Boolean,
+    onSelectPath: (String) -> Unit,
     onLongPress: () -> Unit,
     readOnly: Boolean = false,
 ) {
     val motion = MaterialTheme.motionScheme
     val colors = MaterialTheme.colorScheme
     val container by animateColorAsState(
-        if (highlighted) colors.primaryContainer else colors.surfaceContainerHigh,
+        if (highlighted) colors.primaryContainer.copy(alpha = 0.45f) else colors.surfaceContainerHigh,
         motion.defaultEffectsSpec(),
         label = "headerColor",
     )
-    val content by animateColorAsState(
-        if (highlighted) colors.onPrimaryContainer else colors.onSurfaceVariant,
-        motion.defaultEffectsSpec(),
-        label = "headerContent",
-    )
-    val title = when {
-        display != null -> RemoteUri.name(path).ifEmpty { display.substringBefore(':') }
-        path == rootPath -> stringResource(R.string.explorer_internal_storage)
-        path == "/" -> stringResource(R.string.explorer_root)
-        else -> File(path).name
+    val internalLabel = stringResource(R.string.explorer_internal_storage)
+    val rootLabel = stringResource(R.string.explorer_root)
+    val crumbs = remember(path, display, rootPath, internalLabel, rootLabel) {
+        buildCrumbs(path, display, rootPath, internalLabel, rootLabel)
     }
-    val shownPath = display ?: if (path.startsWith(rootPath)) "/sdcard" + path.removePrefix(rootPath) else path
+    val scrollState = rememberScrollState()
+    LaunchedEffect(crumbs.size, path) {
+        scrollState.animateScrollTo(scrollState.maxValue)
+    }
 
     Surface(
         color = container,
-        contentColor = content,
         shape = RoundedCornerShape(16.dp),
         modifier = Modifier
             .fillMaxWidth()
             .padding(horizontal = 2.dp, vertical = 4.dp)
             .combinedClickable(onClick = {}, onLongClick = onLongPress, onLongClickLabel = stringResource(R.string.explorer_jump_to_path)),
     ) {
-        Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp)) {
-            Column(Modifier.weight(1f)) {
-                Text(isolated(title), style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                Text(shownPath, style = MaterialTheme.typography.labelSmall.asPath(), maxLines = 1, overflow = TextOverflow.StartEllipsis)
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp),
+        ) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                modifier = Modifier
+                    .weight(1f)
+                    .horizontalScroll(scrollState),
+            ) {
+                crumbs.forEachIndexed { idx, crumb ->
+                    val isCurrent = idx == crumbs.lastIndex
+                    Text(
+                        text = isolated(crumb.label),
+                        style = MaterialTheme.typography.labelLarge,
+                        fontWeight = if (isCurrent) FontWeight.Bold else FontWeight.Medium,
+                        color = if (isCurrent) {
+                            colors.onSurface
+                        } else {
+                            colors.onSurfaceVariant.copy(alpha = 0.65f)
+                        },
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(8.dp))
+                            .clickable { onSelectPath(crumb.targetPath) }
+                            .padding(horizontal = 4.dp, vertical = 2.dp),
+                    )
+                    if (!isCurrent) {
+                        Icon(
+                            imageVector = Icons.AutoMirrored.Rounded.KeyboardArrowRight,
+                            contentDescription = null,
+                            tint = colors.onSurfaceVariant.copy(alpha = 0.55f),
+                            modifier = Modifier.size(16.dp),
+                        )
+                    }
+                }
             }
             AnimatedVisibility(visible = viaRoot, enter = fadeIn(motion.fastEffectsSpec()), exit = fadeOut(motion.fastEffectsSpec())) {
                 Text(
