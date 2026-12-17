@@ -94,6 +94,7 @@ import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Surface
+import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
@@ -1166,10 +1167,7 @@ private fun ArchiveImageViewerDialog(
                         .pointerInput(entry.path) {
                             detectTransformGestures(panZoomLock = false) { _, pan, zoom, _ ->
                                 val nextScale = (scale * zoom).coerceIn(1f, 4f)
-                                if (nextScale <= 1.01f && scale <= 1.01f) {
-                                    scale = 1f
-                                    offset = Offset.Zero
-                                } else if (nextScale <= 1.01f) {
+                                if (nextScale <= 1.01f) {
                                     scale = 1f
                                     offset = Offset.Zero
                                 } else {
