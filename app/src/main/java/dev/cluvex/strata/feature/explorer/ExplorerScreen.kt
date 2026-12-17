@@ -447,6 +447,7 @@ fun ExplorerScreen(
                                 onActivate = { vm.setActive(pane) },
                                 onUp = { vm.setActive(pane); vm.navigateUp(pane) },
                                 onOpen = { handleOpen(pane, it) },
+                                onOpenPath = { target -> vm.setActive(pane); vm.openPath(pane, target) },
                                 onToggleSelect = { vm.toggleSelect(pane, it) },
                                 onItemMenu = { dialog = Dialog.ItemSheet(pane, it) },
                                 onJumpTo = { dialog = Dialog.JumpTo(pane) },
