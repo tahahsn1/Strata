@@ -31,6 +31,23 @@ object IncomingFiles {
         return hidden
     }
 
+    fun cacheIncoming(context: Context, uri: Uri): String? {
+        if (uri.scheme == "file") {
+            return uri.path?.let(::File)?.takeIf { it.exists() }?.let(::canonical)
+        }
+        if (uri.scheme != "content") return null
+        val rawName = displayName(context, uri)?.substringAfterLast('/') ?: "incoming_file"
+        val safeName = IncomingPaths.safeName(rawName).ifBlank { "incoming_file" }
+        val cacheDir = File(context.cacheDir, "incoming").apply { mkdirs() }
+        val outFile = File(cacheDir, safeName)
+        return runCatching {
+            context.contentResolver.openInputStream(uri)?.use { input ->
+                outFile.outputStream().use { output -> input.copyTo(output) }
+            } ?: return null
+            if (outFile.exists() && outFile.length() > 0L) canonical(outFile) else null
+        }.getOrNull()
+    }
+
     fun displayName(context: Context, uri: Uri): String? =
         runCatching { column(context, uri, OpenableColumns.DISPLAY_NAME) }.getOrNull() ?: uri.lastPathSegment
 
