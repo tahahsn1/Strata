@@ -12,27 +12,14 @@ import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.verticalScroll
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.rounded.Apps
-import androidx.compose.material.icons.rounded.Download
-import androidx.compose.material.icons.rounded.Image
-import androidx.compose.material.icons.rounded.Settings
-import androidx.compose.material.icons.rounded.Storage
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Button
 import androidx.compose.material3.DrawerValue
 import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
-import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalDrawerSheet
 import androidx.compose.material3.ModalNavigationDrawer
@@ -53,35 +40,29 @@ import androidx.compose.runtime.saveable.rememberSaveableStateHolder
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.semantics.clearAndSetSemantics
-import androidx.compose.ui.draw.clip
-import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.style.TextOverflow
-import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.clearAndSetSemantics
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
-import dev.cluvex.strata.R
-import dev.cluvex.strata.core.i18n.tr
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.LocalViewModelStoreOwner
 import androidx.lifecycle.viewmodel.compose.viewModel
-import dev.cluvex.strata.core.bookmarks.Bookmark
+import dev.cluvex.strata.R
 import dev.cluvex.strata.core.bookmarks.Bookmarks
 import dev.cluvex.strata.core.data.SettingsRepository
 import dev.cluvex.strata.core.data.StrataSettings
+import dev.cluvex.strata.core.i18n.tr
 import dev.cluvex.strata.core.model.FileItem
+import dev.cluvex.strata.core.open.IncomingFiles
 import dev.cluvex.strata.core.open.OpenResolver
 import dev.cluvex.strata.core.open.OpenTarget
 import dev.cluvex.strata.core.open.Opener
 import dev.cluvex.strata.core.permission.rememberStorageAccessState
-import dev.cluvex.strata.core.remote.RemoteConnection
 import dev.cluvex.strata.core.remote.RemoteUri
 import dev.cluvex.strata.core.root.RootManager
-import dev.cluvex.strata.core.util.Formatters
 import dev.cluvex.strata.core.util.IntentUtils
 import dev.cluvex.strata.feature.apk.ApkDialog
 import dev.cluvex.strata.feature.apk.ApkDialogActions
@@ -103,16 +84,16 @@ import dev.cluvex.strata.feature.explorer.ExplorerViewModel
 import dev.cluvex.strata.feature.hex.HexEditorScreen
 import dev.cluvex.strata.feature.keys.ImportKeyDialog
 import dev.cluvex.strata.feature.keys.SigningKeysScreen
-import dev.cluvex.strata.feature.plugin.PluginsScreen
 import dev.cluvex.strata.feature.markdown.MarkdownScreen
 import dev.cluvex.strata.feature.media.FontViewerScreen
-import dev.cluvex.strata.feature.pdf.PdfReaderScreen
-import dev.cluvex.strata.feature.pdf.ReaderSource
 import dev.cluvex.strata.feature.media.ImageViewerScreen
 import dev.cluvex.strata.feature.media.MusicPlayerSheet
 import dev.cluvex.strata.feature.media.VideoPlayerScreen
 import dev.cluvex.strata.feature.ninepatch.NinePatchScreen
 import dev.cluvex.strata.feature.open.OpenWithDialog
+import dev.cluvex.strata.feature.pdf.PdfReaderScreen
+import dev.cluvex.strata.feature.pdf.ReaderSource
+import dev.cluvex.strata.feature.plugin.PluginsScreen
 import dev.cluvex.strata.feature.remote.RemoteScreen
 import dev.cluvex.strata.feature.search.SearchScreen
 import dev.cluvex.strata.feature.settings.SettingsPage
@@ -123,12 +104,14 @@ import dev.cluvex.strata.feature.termux.LanguagesScreen
 import dev.cluvex.strata.feature.trash.RecycleBinScreen
 import dev.cluvex.strata.ui.drawer.DrawerActions
 import dev.cluvex.strata.ui.drawer.StrataDrawerContent
-import java.io.File
 import dev.cluvex.strata.ui.expressive.Art
 import dev.cluvex.strata.ui.expressive.ExpressiveHero
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import java.io.File
 
 sealed interface Route {
     data object Files : Route
@@ -234,10 +217,6 @@ fun AppShell(
         startPathOther?.let { vm.openPath(vm.state.value.inactive, it) }
     }
 
-    LaunchedEffect(incomingFile) {
-        incomingFile?.let { vm.locateIncoming(it) }
-    }
-
     LaunchedEffect(route) {
         if (route == Route.Files) {
             if (visitedOtherRoute) {
@@ -279,6 +258,24 @@ fun AppShell(
             is OpenTarget.BuiltIn -> openWith(item, target.opener)
             is OpenTarget.App ->
                 if (!IntentUtils.openIn(context, item, target.packageName, target.activity)) openDialog = OpenDialog.OpenWith(item)
+        }
+    }
+
+    LaunchedEffect(incomingFile) {
+        val uri = incomingFile ?: return@LaunchedEffect
+        val resolvedPath = withContext(Dispatchers.IO) {
+            val located = IncomingFiles.locate(app, uri)
+            if (located != null && File(located).exists()) located else IncomingFiles.cacheIncoming(app, uri)
+        }
+        if (resolvedPath != null) {
+            val file = File(resolvedPath)
+            if (file.isDirectory) {
+                vm.showInFolder(vm.state.value.active, file.absolutePath, null)
+            } else {
+                openFile(FileItem.of(file))
+            }
+        } else {
+            vm.locateIncoming(uri)
         }
     }
 
@@ -602,12 +599,12 @@ private fun Screen(
         Route.ColorPicker -> ColorPickerScreen(onBack = actions.pop)
         Route.Share -> ShareScreen(
             currentFolder = vm.state.value.let { it.pane(it.active).path }.takeUnless { RemoteUri.isRemote(it) }
-                ?: android.os.Environment.getExternalStorageDirectory().path,
+                ?: Environment.getExternalStorageDirectory().path,
             onBack = actions.pop,
         )
         Route.SigningKeys -> SigningKeysScreen(
             exportDir = vm.state.value.let { it.pane(it.active).path }.takeUnless { RemoteUri.isRemote(it) }
-                ?: android.os.Environment.getExternalStoragePublicDirectory(android.os.Environment.DIRECTORY_DOWNLOADS).path,
+                ?: Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOWNLOADS).path,
             onBack = actions.pop,
             onLocate = actions.locate,
         )
