@@ -1086,7 +1086,9 @@ class ExplorerViewModel(
     fun locateIncoming(uri: Uri) = viewModelScope.launch {
         val app = getApplication<Application>()
         val pane = _state.value.active
-        val path = withContext(Dispatchers.IO) { IncomingFiles.locate(app, uri) }
+        val path = withContext(Dispatchers.IO) {
+            IncomingFiles.locate(app, uri) ?: IncomingFiles.cacheIncoming(app, uri)
+        }
         val kind = if (path == null) PathKind.MISSING else kindOf(path)
         when {
             path != null && kind == PathKind.FILE -> showInFolder(pane, File(path).parent ?: "/", path)
